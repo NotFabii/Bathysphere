@@ -22,7 +22,8 @@ collide with the arena; they cannot rest on the ball or other cars, a rare case 
 
 ## Requirements
 
-- NVIDIA GPU (Ampere or newer by default; set `-Arch` for others), CUDA Toolkit 12.x
+- NVIDIA GPU, Turing (RTX 20) or newer, including Ada (RTX 40) and Blackwell (RTX 50, B200).
+  CUDA Toolkit 12.x; Blackwell needs CUDA ≥ 12.8
 - Windows: Visual Studio 2022 with the C++ workload, CMake ≥ 3.24, Ninja. Linux: gcc/clang, CMake ≥ 3.24
 - Python 3.10+ with PyTorch (CUDA build)
 - **Rocket League collision meshes** (not included, they are game data): dump them from your own copy of the game with
@@ -32,10 +33,12 @@ collide with the arena; they cannot rest on the ball or other cars, a rare case 
 ## Build
 
 ```powershell
-.\build.ps1            # Windows; add -Arch 89 to build for one architecture only (faster)
+.\build.ps1             # Windows: builds for the GPU in this machine (~3 min)
+.\build.ps1 -Arch all   # a library for Turing, Ampere, Ada, Hopper and Blackwell (~15 min)
 ```
 ```bash
-./build.sh             # Linux
+./build.sh                                                   # Linux: GPU in this machine
+./build.sh -DCMAKE_CUDA_ARCHITECTURES="75;86;89;90;100;120"  # all of the above
 ```
 
 The library ends up in `bathysphere/lib/`. Use the repository from its folder (`pip install -e .` is not set up yet).

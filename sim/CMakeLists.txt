@@ -1,11 +1,16 @@
 cmake_minimum_required(VERSION 3.24)
+# GPU architectures. Default: "native" = only the GPU(s) in this machine (fast build, needs a GPU at build time).
+# Must be set before project(): project() would otherwise fill in the compiler default (sm_52) and this default
+# would never apply. For a library that runs on many GPUs (takes ~15 min) pass
+#   -DCMAKE_CUDA_ARCHITECTURES="75;86;89;90;100;120"   (build.ps1 -Arch all / build.sh -DCMAKE_CUDA_ARCHITECTURES=...)
+# 75 Turing (RTX 20), 86 Ampere (RTX 30, A10/A40), 89 Ada (RTX 40, L4/L40), 90 Hopper (H100/H200),
+# 100 Blackwell datacenter (B200/GB200), 120 Blackwell consumer (RTX 50, RTX PRO 6000; needs CUDA >= 12.8).
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+  set(CMAKE_CUDA_ARCHITECTURES native)
+endif()
 project(bathysphere_sim LANGUAGES CXX CUDA)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CUDA_STANDARD 17)
-if(NOT CMAKE_CUDA_ARCHITECTURES)
-  # Ampere, Ada, Hopper, Blackwell (consumer)
-  set(CMAKE_CUDA_ARCHITECTURES 86 89 90 120)
-endif()
 
 # Without FMA contraction the results do not depend on how the compiler shapes the code (bit-stable builds,
 # CPU == GPU). With BSIM_FMAD=ON the kernel is ~4-7 % faster.
