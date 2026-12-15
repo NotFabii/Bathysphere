@@ -1,0 +1,10 @@
+build/
+bathysphere/lib/
+__pycache__/
+*.pyc
+runs/
+collision_meshes/
+*.cmf
+*.pt
+tools/parity/build/
+tools/parity/results/

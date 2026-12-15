@@ -1,0 +1,10 @@
+Bathysphere
+Copyright 2026 The Bathysphere Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes material derived from third-party software under other licenses:
+- RocketSim (MIT License, Copyright (c) 2022 ZealanL): physics behaviour and game constants reproduced in sim/core.
+- Bullet Physics 3.24 (zlib License, Copyright (c) 2003-2006 Erwin Coumans): altered ports of solver and collision
+  routines in sim/core (marked in each file header).
+See THIRD_PARTY_NOTICES.md for the full license texts.

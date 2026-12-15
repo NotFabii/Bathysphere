@@ -1,0 +1,27 @@
+{
+  "_fixed_at": "2026-11-05, before the first parity run; changes only with a justification in the STATUS log",
+  "_rationale": [
+    "Reference scales: 1 tick at 2300 uu/s (max driving speed) = 19.2 uu; car length ~118 uu; ball radius 91.25 uu.",
+    "float32 resolution at |x| ~ 5000 uu ~ 5e-4 uu -> purely numerically, <0.1 uu is achievable over contact-free ball flights.",
+    "CARL is a re-implementation (its own solver instead of Bullet), so bit-exact agreement cannot be expected at contacts; tolerances in 'fraction of one tick of travel distance'.",
+    "Event tolerance ±1 tick: half the significance of an agent step at tick skip 8; a one-tick offset in a jump/flip barely matters for gameplay, two or more ticks change timing mechanics.",
+    "Points in time after the first contact chain (car_ball, car_car) are chaotic; there, up to 30 ticks + the event sequence count, longer horizons are informational only.",
+    "Gate = median AND maximum per class and horizon; p95 is reported."
+  ],
+  "horizons": [1, 8, 30, 120],
+  "gated_horizons": {"default": [1, 8, 30, 120], "car_ball": [1, 8, 30], "car_car": [1, 8, 30]},
+  "classes": {
+    "ball_free":  {"pos": [0.05, 0.05, 0.2, 0.5],  "vel": [0.05, 0.1, 0.5, 1.0],  "ang": [0.001, 0.001, 0.005, 0.01], "rot_deg": null},
+    "ball_arena": {"pos": [0.5, 2.0, 5.0, 20.0],   "vel": [5, 10, 20, 50],        "ang": [0.05, 0.1, 0.3, 1.0],       "rot_deg": null},
+    "car_ground": {"pos": [0.5, 2.0, 5.0, 25.0],   "vel": [2, 5, 10, 30],         "ang": [0.02, 0.05, 0.1, 0.3],      "rot_deg": [0.1, 0.3, 1.0, 3.0]},
+    "car_jump":   {"pos": [0.5, 2.0, 10.0, 50.0],  "vel": [5, 10, 25, 60],        "ang": [0.05, 0.1, 0.3, 1.0],       "rot_deg": [0.2, 0.5, 2.0, 10.0]},
+    "car_air":    {"pos": [0.1, 0.5, 5.0, 30.0],   "vel": [0.5, 2, 10, 30],       "ang": [0.02, 0.05, 0.2, 0.5],      "rot_deg": [0.1, 0.3, 2.0, 10.0]},
+    "car_land":   {"pos": [0.5, 2.0, 10.0, 50.0],  "vel": [5, 10, 25, 60],        "ang": [0.05, 0.2, 0.5, 1.0],       "rot_deg": [0.2, 0.5, 3.0, 10.0]},
+    "car_wall":   {"pos": [0.5, 2.0, 10.0, 50.0],  "vel": [5, 10, 25, 60],        "ang": [0.05, 0.2, 0.5, 1.0],       "rot_deg": [0.2, 0.5, 3.0, 10.0]},
+    "car_ball":   {"pos": [0.5, 2.0, 20.0, null],  "vel": [5, 20, 50, null],      "ang": [0.05, 0.2, 0.5, null],      "rot_deg": [0.2, 0.5, 3.0, null]},
+    "car_car":    {"pos": [0.5, 2.0, 20.0, null],  "vel": [5, 20, 50, null],      "ang": [0.05, 0.2, 0.5, null],      "rot_deg": [0.2, 0.5, 3.0, null]},
+    "boost":      {"pos": [0.5, 2.0, 5.0, 25.0],   "vel": [2, 5, 10, 30],         "ang": [0.02, 0.05, 0.1, 0.3],      "rot_deg": [0.1, 0.3, 1.0, 3.0], "boost_amount": 0.5}
+  },
+  "event_tick_tolerance": 1,
+  "events": ["on_ground", "has_jumped", "has_djump", "has_flipped", "is_flipping", "demoed", "first_ball_touch", "boost_pickup"]
+}
