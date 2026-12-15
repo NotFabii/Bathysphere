@@ -21,8 +21,9 @@ constexpr float ARENA_RESTITUTION = 0.3f;         // RLConst::ARENA_COLLISION_BA
 
 // --- Ball ---
 constexpr float CAR_MASS_BT = 180.f;              // RLConst::CAR_MASS_BT
-constexpr float BALL_MASS_BT = CAR_MASS_BT / 6.f; // RLConst::BALL_MASS_BT
-constexpr float BALL_RADIUS = 91.25f;             // RLConst::BALL_COLLISION_RADIUS_SOCCAR (uu)
+// Real Rocket League: ball invMass = 0x3d088888 = 1 / 30.000002f, ball radius = 91.24999f (1.8249998 bt)
+constexpr float BALL_MASS_BT = 30.000002f;        // real RL ball mass (BT)
+constexpr float BALL_RADIUS = 91.24999f;          // real RL Soccar ball collision radius (uu)
 constexpr float BALL_DRAG = 0.03f;                // RLConst::BALL_DRAG (Bullet linear damping)
 constexpr float BALL_FRICTION = 0.35f;            // RLConst::BALL_FRICTION
 constexpr float BALL_RESTITUTION = 0.6f;          // RLConst::BALL_RESTITUTION

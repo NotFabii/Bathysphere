@@ -64,8 +64,8 @@ constexpr unsigned GJK_MAX_ITERATIONS = 128;
 constexpr float GJK_ACCURACY = 0.0001f;
 constexpr float GJK_MIN_DISTANCE = 0.0001f;
 constexpr float GJK_DUPLICATED_EPS = 0.0001f;
-constexpr int EPA_MAX_VERTICES = 128;
-constexpr unsigned EPA_MAX_ITERATIONS = 255;
+constexpr int EPA_MAX_VERTICES = 48;
+constexpr unsigned EPA_MAX_ITERATIONS = 128;
 constexpr float EPA_ACCURACY = 0.0001f;
 constexpr float EPA_PLANE_EPS = 0.00001f;
 constexpr int EPA_MAX_FACES = EPA_MAX_VERTICES * 2;
@@ -1230,10 +1230,17 @@ BSIM_HD void shapeAabb(const GjkShape& s, const M3& r, V3 o, V3& mn, V3& mx)
 
 } // namespace gjk
 
+BSIM_HD_NOINLINE bool calcPenDepthNoInline(const gjk::GjkShape& sa, const gjk::GjkShape& sb, const M3& R, V3 oA_l,
+                                           const M3& RB, V3 oB_l, V3& axis, V3& tmpPointOnA, V3& tmpPointOnB)
+{
+    gjk::Work wk;
+    return gjk::calcPenDepth(wk, sa, sb, R, oA_l, RB, oB_l, axis, tmpPointOnA, tmpPointOnB);
+}
+
 // ---------------- btGjkPairDetector::getClosestPointsNonVirtual ----------------
 // A = input.m_transformA (Ra, o), B = input.m_transformB (RB, oB). See the file header for the calling convention.
-BSIM_HD bool gjkPair(const gjk::GjkShape& sa, const M3& R, V3 o, const gjk::GjkShape& sb, const M3& RB, V3 oB,
-                   float maxDist2, V3& normalOnB, V3& pointOnB, float& distanceOut)
+BSIM_HD_NOINLINE bool gjkPair(const gjk::GjkShape& sa, const M3& R, V3 o, const gjk::GjkShape& sb, const M3& RB, V3 oB,
+                              float maxDist2, V3& normalOnB, V3& pointOnB, float& distanceOut)
 {
     using namespace gjk;
 
@@ -1339,8 +1346,7 @@ BSIM_HD bool gjkPair(const gjk::GjkShape& sa, const M3& R, V3 o, const gjk::GjkS
         if (checkPenetration && (!isValid || catchDegeneratePenetrationCase)) {
             V3 tmpPointOnA, tmpPointOnB;
             axis = {0.f, 0.f, 0.f};
-            Work wk;
-            const bool isValid2 = calcPenDepth(wk, sa, sb, R, oA_l, RB, oB_l, axis, tmpPointOnA, tmpPointOnB);
+            const bool isValid2 = calcPenDepthNoInline(sa, sb, R, oA_l, RB, oB_l, axis, tmpPointOnA, tmpPointOnB);
             if (isValid2) {
                 V3 tmpNormalInB = tmpPointOnB - tmpPointOnA;
                 float lenSqr = l2(tmpNormalInB);

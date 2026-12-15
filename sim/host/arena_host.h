@@ -35,6 +35,8 @@ struct ArenaHost {
     std::vector<uint32_t> bpCellStart;   // broadphase cells (btRSBroadphase)
     std::vector<uint8_t> bpCellStatics;
     std::vector<V3> staticAabb;          // 2 * N_STATICS
+    float ballSafeX = 0.f, ballSafeY = 0.f, ballSafeDiag = 0.f, ballSafeZMax = 0.f;
+    float wheelSafeX = 0.f, wheelSafeY = 0.f, wheelSafeDiag = 0.f, wheelSafeZMax = 0.f;
 
     // meshDir: folder containing soccar/mesh_*.cmf, or the .cmf files directly
     bool load(const std::string& meshDir, float cellUU = 32.f, float ballRadiusUU = 100.f, float carRadiusUU = 100.f);
@@ -50,6 +52,8 @@ struct ArenaHost {
         v.bpCellStart = bpCellStart.data();
         v.bpCellStatics = bpCellStatics.data();
         v.staticAabb = staticAabb.data();
+        v.ballSafeX = ballSafeX; v.ballSafeY = ballSafeY; v.ballSafeDiag = ballSafeDiag; v.ballSafeZMax = ballSafeZMax;
+        v.wheelSafeX = wheelSafeX; v.wheelSafeY = wheelSafeY; v.wheelSafeDiag = wheelSafeDiag; v.wheelSafeZMax = wheelSafeZMax;
         return v;
     }
     void printStats() const;

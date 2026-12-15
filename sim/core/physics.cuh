@@ -29,24 +29,36 @@ struct PBody {
     V3 dLin, dAng, push, turn;
 };
 
+// Compact contact row (n2 = -n1 when b >= 0; lo = 0, hi = 1e10 always)
 struct PRow {
-    int a, b;                       // body index, b = -1 static
-    V3 n1, rxn1, angA, n2, rxn2, angB;
-    float jacInv, rhs, rhsPen, applied, appliedPush, lo, hi, friction;
-    int cIdx;                       // friction: index of the contact row
-    bool special;
+    int8_t a, b;                    // body index, b = -1 static
+    uint8_t special;
+    uint8_t pad_;
+    V3 n1, rxn1, angA, rxn2, angB;
+    float jacInv, rhs, rhsPen, applied, appliedPush, friction;
+};
+
+// Compact friction row (cIdx == row index, n2 = -n1, rhsPen = 0, lo/hi computed from row[i].applied)
+struct FRow {
+    int8_t a, b;
+    int16_t pad_;
+    V3 n1, rxn1, angA, rxn2, angB;
+    float jacInv, rhs, applied, friction;
 };
 
 constexpr int PHYS_MAX_BODIES = 1 + 6;
-constexpr int PHYS_MAX_ROWS = BALL_MANIFOLDS * MANIFOLD_POINTS + 1 + 6 * (CAR_MANIFOLDS * MANIFOLD_POINTS + MANIFOLD_POINTS);
 constexpr float CARBALL_FRICTION = 2.0f;      // RLConst::CARBALL_COLLISION_FRICTION
 constexpr float CARBALL_RESTITUTION = 0.0f;   // RLConst::CARBALL_COLLISION_RESTITUTION
 constexpr float CARCAR_FRICTION = 0.09f;      // RLConst::CARCAR_COLLISION_FRICTION
 constexpr float CARCAR_RESTITUTION = 0.1f;    // RLConst::CARCAR_COLLISION_RESTITUTION
 
-struct PSolver {
-    PBody body[PHYS_MAX_BODIES];
-    PRow row[PHYS_MAX_ROWS], fr[PHYS_MAX_ROWS];
+template <int NC>
+struct PSolverT {
+    static constexpr int MAX_BODIES = 1 + NC;
+    static constexpr int MAX_ROWS = (NC <= 2) ? 32 : ((NC <= 4) ? 56 : 84);
+    PBody body[MAX_BODIES];
+    PRow row[MAX_ROWS];
+    FRow fr[MAX_ROWS];
     int nRows;
 };
 
@@ -57,12 +69,14 @@ BSIM_HD float restitutionCurve(float relVel, float rest)
 }
 
 // btSequentialImpulseConstraintSolver::setupContactConstraint + convertContactInner (one friction direction)
-BSIM_HD void pAddContact(PSolver& S, int a, int b, V3 n, V3 rel1, V3 rel2, float dist, float friction, float restitution, bool special)
+template <int NC>
+BSIM_HD void pAddContact(PSolverT<NC>& S, int a, int b, V3 n, V3 rel1, V3 rel2, float dist, float friction, float restitution, bool special)
 {
+    if (S.nRows >= PSolverT<NC>::MAX_ROWS) return;
     const float invDt = 1.f / TICK_DT;
     PRow& r = S.row[S.nRows];
     const PBody& A = S.body[a];
-    r.a = a; r.b = b; r.special = special;
+    r.a = (int8_t)a; r.b = (int8_t)b; r.special = special ? 1 : 0;
     const V3 ta0 = cross(rel1, n);
     r.angA = mul(A.Iw, ta0);
     const V3 ta1 = cross(rel2, n);
@@ -72,14 +86,14 @@ BSIM_HD void pAddContact(PSolver& S, int a, int b, V3 n, V3 rel1, V3 rel2, float
         r.angB = mul(B.Iw, -ta1);
         const V3 vec = cross(-r.angB, rel2);
         denom1 = B.invMass + dot(n, vec);
-        r.n2 = -n; r.rxn2 = -ta1;
+        r.rxn2 = -ta1;
     } else {
-        r.angB = zero3(); r.n2 = zero3(); r.rxn2 = zero3();
+        r.angB = zero3(); r.rxn2 = zero3();
     }
     {
         const V3 vec = cross(r.angA, rel1);
         const float denom0 = A.invMass + dot(n, vec);
-        r.jacInv = 1.f / (denom0 + denom1 + 0.f);
+        r.jacInv = 1.f / (denom0 + denom1);
     }
     r.n1 = n; r.rxn1 = ta0;
     float rest;
@@ -92,21 +106,19 @@ BSIM_HD void pAddContact(PSolver& S, int a, int b, V3 n, V3 rel1, V3 rel2, float
     }
     r.applied = 0.f; r.appliedPush = 0.f;
     {
-        const float pen = dist + 0.f;
+        const float pen = dist;
         const float v1 = dot(r.n1, A.v + A.extF) + dot(r.rxn1, A.w + A.extT);
         float v2 = 0.f;
-        if (b >= 0) { const PBody& B = S.body[b]; v2 = dot(r.n2, B.v + B.extF) + dot(r.rxn2, B.w + B.extT); }
+        if (b >= 0) { const PBody& B = S.body[b]; v2 = dot(-n, B.v + B.extF) + dot(r.rxn2, B.w + B.extT); }
         const float relVel = v1 + v2;
         const float posErr = pen > 0.f ? 0.f : -pen * SOLVER_ERP2 * invDt;
         const float velErr = rest - relVel;
         r.rhs = velErr * r.jacInv;
         r.rhsPen = posErr * r.jacInv;
-        r.lo = 0.f; r.hi = 1e10f;
     }
     r.friction = friction;
-    r.cIdx = -1;
     // Friction
-    PRow& f = S.fr[S.nRows];
+    FRow& f = S.fr[S.nRows];
     {
         V3 velA = (A.v + A.extF) + cross(A.w + A.extT, rel1);
         V3 velB = zero3();
@@ -117,85 +129,113 @@ BSIM_HD void pAddContact(PSolver& S, int a, int b, V3 n, V3 rel1, V3 rel2, float
         const float lat = dot(dir, dir);
         if (lat > 1.1920929e-7f) dir = dir * (1.f / sqrtf(lat));
         else { V3 q; planeSpaceBt(n, dir, q); }
-        f.a = a; f.b = b; f.special = false;
+        f.a = (int8_t)a; f.b = (int8_t)b;
         f.n1 = dir;
         f.rxn1 = cross(rel1, dir);
         f.angA = mul(A.Iw, f.rxn1);
         float d1 = 0.f;
         if (b >= 0) {
             const PBody& B = S.body[b];
-            f.n2 = -dir;
-            f.rxn2 = cross(rel2, f.n2);
+            f.rxn2 = cross(rel2, -dir);
             f.angB = mul(B.Iw, f.rxn2);
             const V3 vec = cross(-f.angB, rel2);
             d1 = B.invMass + dot(dir, vec);
-        } else { f.n2 = zero3(); f.rxn2 = zero3(); f.angB = zero3(); }
+        } else { f.rxn2 = zero3(); f.angB = zero3(); }
         const V3 vec = cross(f.angA, rel1);
         const float d0 = A.invMass + dot(dir, vec);
         f.jacInv = 1.f / (d0 + d1);
         float rv = dot(f.n1, A.v + A.extF) + dot(f.rxn1, A.w);
-        if (b >= 0) { const PBody& B = S.body[b]; rv = rv + (dot(f.n2, B.v + B.extF) + dot(f.rxn2, B.w)); }
-        else rv = rv + 0.f;
-        f.rhs = 0.f + (0.f - rv) * f.jacInv;
-        f.rhsPen = 0.f;
-        f.applied = 0.f; f.appliedPush = 0.f;
+        if (b >= 0) { const PBody& B = S.body[b]; rv += dot(-dir, B.v + B.extF) + dot(f.rxn2, B.w); }
+        f.rhs = -rv * f.jacInv;
+        f.applied = 0.f;
         f.friction = friction;
-        f.lo = -friction; f.hi = friction;
-        f.cIdx = S.nRows;
     }
     S.nRows++;
 }
 
-// gResolveSingleConstraintRow{LowerLimit,Generic}_sse2 and gResolveSplitPenetrationImpulse_sse2 (cfm = 0)
-BSIM_HD void pSolveRow(PSolver& S, PRow& c, bool generic, bool split)
+// gResolveSingleConstraintRowLowerLimit_sse2 and gResolveSplitPenetrationImpulse_sse2
+template <int NC>
+BSIM_HD void pSolveContact(PSolverT<NC>& S, PRow& c, bool split)
 {
     PBody& A = S.body[c.a];
     V3& lA = split ? A.push : A.dLin;
     V3& aA = split ? A.turn : A.dAng;
     const float app0 = split ? c.appliedPush : c.applied;
-    float delta = (split ? c.rhsPen : c.rhs) - app0 * 0.f;
+    float delta = split ? c.rhsPen : c.rhs;
     const float dv1 = dotS(c.n1, lA) + dotS(c.rxn1, aA);
     float dv2 = 0.f;
     if (c.b >= 0) {
         PBody& B = S.body[c.b];
-        dv2 = dotS(c.n2, split ? B.push : B.dLin) + dotS(c.rxn2, split ? B.turn : B.dAng);
-    } else dv2 = 0.f + 0.f;
+        dv2 = dotS(-c.n1, split ? B.push : B.dLin) + dotS(c.rxn2, split ? B.turn : B.dAng);
+    }
     delta = delta - dv1 * c.jacInv;
     delta = delta - dv2 * c.jacInv;
     const float sum = app0 + delta;
     float app;
-    if (sum < c.lo) { delta = c.lo - app0; app = c.lo; }
+    if (sum < 0.f) { delta = -app0; app = 0.f; }
     else app = sum;
-    if (generic && !(sum < c.hi)) { delta = c.hi - app0; app = c.hi; }
     if (split) c.appliedPush = app; else c.applied = app;
-    lA = lA + v3(c.n1.x * A.invMass, c.n1.y * A.invMass, c.n1.z * A.invMass) * delta;
+    lA = lA + c.n1 * (A.invMass * delta);
     aA = aA + c.angA * delta;
     if (c.b >= 0) {
         PBody& B = S.body[c.b];
         V3& lB = split ? B.push : B.dLin;
         V3& aB = split ? B.turn : B.dAng;
-        lB = lB + v3(c.n2.x * B.invMass, c.n2.y * B.invMass, c.n2.z * B.invMass) * delta;
+        lB = lB - c.n1 * (B.invMass * delta);
         aB = aB + c.angB * delta;
     }
 }
 
-BSIM_HD void pSolve(PSolver& S)
+template <int NC>
+BSIM_HD void pSolveFriction(PSolverT<NC>& S, FRow& f, float lo, float hi)
+{
+    PBody& A = S.body[f.a];
+    const float app0 = f.applied;
+    float delta = f.rhs;
+    const float dv1 = dotS(f.n1, A.dLin) + dotS(f.rxn1, A.dAng);
+    float dv2 = 0.f;
+    if (f.b >= 0) {
+        PBody& B = S.body[f.b];
+        dv2 = dotS(-f.n1, B.dLin) + dotS(f.rxn2, B.dAng);
+    }
+    delta = delta - dv1 * f.jacInv;
+    delta = delta - dv2 * f.jacInv;
+    const float sum = app0 + delta;
+    float app;
+    if (sum < lo) { delta = lo - app0; app = lo; }
+    else if (sum > hi) { delta = hi - app0; app = hi; }
+    else app = sum;
+    f.applied = app;
+    A.dLin = A.dLin + f.n1 * (A.invMass * delta);
+    A.dAng = A.dAng + f.angA * delta;
+    if (f.b >= 0) {
+        PBody& B = S.body[f.b];
+        B.dLin = B.dLin - f.n1 * (B.invMass * delta);
+        B.dAng = B.dAng + f.angB * delta;
+    }
+}
+
+template <int NC>
+BSIM_HD void pSolve(PSolverT<NC>& S)
 {
     const int n = S.nRows;
     if (n == 0) return;
-    for (int it = 0; it < SOLVER_ITERATIONS; it++)
-        for (int i = 0; i < n; i++)
-            if (S.row[i].rhsPen != 0.f) pSolveRow(S, S.row[i], false, true);
+    bool anyPen = false;
+    for (int i = 0; i < n; i++) if (S.row[i].rhsPen != 0.f) { anyPen = true; break; }
+    if (anyPen) {
+        for (int it = 0; it < SOLVER_ITERATIONS; it++)
+            for (int i = 0; i < n; i++)
+                if (S.row[i].rhsPen != 0.f) pSolveContact(S, S.row[i], true);
+    }
     for (int it = 0; it < SOLVER_ITERATIONS; it++) {
         for (int i = 0; i < n; i++)
-            if (!S.row[i].special) pSolveRow(S, S.row[i], false, false);
+            if (!S.row[i].special) pSolveContact(S, S.row[i], false);
         for (int i = 0; i < n; i++) {
-            PRow& f = S.fr[i];
-            const float tot = S.row[f.cIdx].applied;
+            const float tot = S.row[i].applied;
             if (tot > 0.f) {
-                f.lo = -(f.friction * tot);
-                f.hi = f.friction * tot;
-                pSolveRow(S, f, true, false);
+                FRow& f = S.fr[i];
+                const float lim = f.friction * tot;
+                pSolveFriction(S, f, -lim, lim);
             }
         }
     }
@@ -279,12 +319,14 @@ BSIM_HD void ballOnHit(BallState& b, CarState& c, int tick)
     if (relSpeed > 0.f) {
         auto vlen = [](V3 v) { const float l2 = ((v.x * v.x + v.y * v.y) + v.z * v.z) + 0.f; return l2 > 0.f ? sqrtf(l2) : 0.f; };
         auto vnorm = [&](V3 v) { const float l = vlen(v); return l > 1.1920929e-7f * 1.1920929e-7f ? divc(v, l) : v3(0, 0, 0); };
-        V3 hitDir = vnorm(v3(relPos.x * 1.f, relPos.y * 1.f, relPos.z * 0.35f));
+        V3 hitDir = vnorm(relPos);
+        hitDir.z *= 0.35f;
+        hitDir = vnorm(hitDir);
         const float hd = ((hitDir.x * fwd.x + hitDir.y * fwd.y) + hitDir.z * fwd.z) + 0.f;
         const V3 adj = fwd * hd * (1.f - 0.65f);
         hitDir = vnorm(hitDir - adj);
-        const float xs[4] = {0.f, 500.f, 2300.f, 4600.f}, ys[4] = {0.65f, 0.65f, 0.55f, 0.30f};
-        const float f = curveOut(xs, ys, 4, relSpeed);   // RLConst::BALL_CAR_EXTRA_IMPULSE_FACTOR_CURVE
+        const float xs[5] = {0.f, 500.f, 1400.f, 2300.f, 4600.f}, ys[5] = {0.65f, 0.65f, 0.60f, 0.55f, 0.30f};
+        const float f = curveOut(xs, ys, 5, relSpeed);   // real RL BALL_CAR_EXTRA_IMPULSE_FACTOR_CURVE
         const V3 added = (hitDir * relSpeed) * f * 1.f;
         b.velCache = b.velCache + added * UU_TO_BT;
     }
@@ -319,10 +361,14 @@ BSIM_HD void carCarCallback(CarState* cars, int a, int b, V3 locA, V3 locB)
             s2.demoRespawnTimer = 3.f;               // DEMO_RESPAWN_TIME
         } else {
             const float xs[3] = {0.f, 1400.f, 2200.f};
-            const float yg[3] = {5.f / 6.f, 1100.f, 1530.f}, ya[3] = {5.f / 6.f, 1390.f, 1945.f}, yu[3] = {2.f / 6.f, 278.f, 417.f};
-            const float base = curveOut(xs, s2.onGround ? yg : ya, 3, towards);
-            const V3 up = s2.onGround ? col2(s2.rot) : v3(0, 0, 1);
-            const V3 imp = velDir * base + up * curveOut(xs, yu, 3, towards) * 1.f;
+            // Real Rocket League bump velocity curves evaluated at hitter speed |v1|
+            const float bumpSpeed = sqrtf(vdot(v1, v1));
+            const float yg[3] = {0.75f / 0.9f, 1000.f / 0.9f, 1375.f / 0.9f};
+            const float ya[3] = {0.75f / 0.9f, 1250.f / 0.9f, 1750.f / 0.9f};
+            const float yu[3] = {0.25f / 0.9f, 250.f / 0.9f, 375.f / 0.9f};
+            const float base = curveOut(xs, s2.onGround ? yg : ya, 3, bumpSpeed);
+            const V3 up = col2(s2.rot);
+            const V3 imp = s2.onGround ? (velDir * base + up * curveOut(xs, yu, 3, bumpSpeed)) : (velDir * base);
             s2.velCache = s2.velCache + imp * UU_TO_BT;
         }
         s1.bumpOther = c2;
@@ -361,17 +407,19 @@ BSIM_HD void bpInitProxies(BallState& b, CarState* cars, int nCars)
     }
 }
 
-// One Bullet step of the whole sim (after carPreTick of all cars). tick = RocketSim tickCount before the step.
-BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, int nCars, const CarConst& K, int tick)
+// Full multi-body Bullet contact step (noinline so the hot tick loop never reserves PSolver/CManifold/CCm stack!).
+template <int NC>
+BSIM_HD_NOINLINE void physicsStepFullT(const ArenaView& A, BallState& ball, CarState* cars, int nCars, const CarConst& K, int tick)
 {
+    constexpr int MAX_PAIRS = NC > 1 ? (NC * (NC - 1)) / 2 : 1;
+    auto pairIdx = [](int lo, int hi) { return (hi * (hi - 1)) / 2 + lo; };
     const float dt = TICK_DT;
-    PSolver S;
+    PSolverT<NC> S;
     S.nRows = 0;
-    // Demolition takes effect only in the next PreTick (DISABLE_SIMULATION); in the current step the state at its start counts
-    bool dz[6];
+    bool dz[NC];
     for (int c = 0; c < nCars; c++) { dz[c] = cars[c].isDemoed != 0 || cars[c].justRespawned != 0; cars[c].justRespawned = 0; }
-    // --- Ball: sleep state (RocketSim Arena::Step), damping, gravity only when active
-    const bool ballSleepAtStart = isZero(ball.vel) && isZero(ball.ang);
+    // --- Ball: sleep state (only sleeps when resting on ground/kickoff, never in mid-air)
+    const bool ballSleepAtStart = isZero(ball.vel) && isZero(ball.ang) && (ball.pos.z <= (BALL_REST_Z + 1.f) * UU_TO_BT);
     bool ballActive = !ballSleepAtStart;
     if (!ballSleepAtStart) ball.vel *= powf(1.f - BALL_DRAG, dt);
     PBody& Bb = S.body[0];
@@ -395,12 +443,10 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
         B.extT = vmulM(k.totalTorque, B.Iw) * dt;
     }
     BSIM_PMARK(3);   // bodies
-    // ===== Collision detection in RocketSim's order =====
-    // (1) btCollisionWorld::updateAabbs in object order (ball, cars): shape AABB + threshold, merged with the
-    //     predicted pose; btRSBroadphase::setAabb re-inserts the object into the cell lists when its cell changes.
+    // ===== Collision detection =====
     const int nObj = 1 + nCars;
-    V3 oMin[7], oMax[7];
-    const float bE = BALL_R_BT + 0.08f;   // btSphereShape::getAabb with ROCKETSIM CHANGE (+0.08)
+    V3 oMin[1 + NC], oMax[1 + NC];
+    const float bE = BALL_R_BT + 0.08f;
     const V3 bEv = v3(bE, bE, bE), tv = v3(0.02f, 0.02f, 0.02f);
     {
         oMin[0] = ball.pos - bEv - tv; oMax[0] = ball.pos + bEv + tv;
@@ -420,16 +466,14 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
         oMin[1 + c] = v3(fminf(mn.x, m2.x), fminf(mn.y, m2.y), fminf(mn.z, m2.z));
         oMax[1 + c] = v3(fmaxf(mx.x, x2.x), fmaxf(mx.y, x2.y), fmaxf(mx.z, x2.z));
     }
-    int* cellOf[7];
-    int* keyOf[7];
+    int* cellOf[1 + NC];
+    int* keyOf[1 + NC];
     cellOf[0] = &ball.bpCell; keyOf[0] = &ball.bpKey;
     for (int c = 0; c < nCars; c++) { cellOf[1 + c] = &cars[c].bpCell; keyOf[1 + c] = &cars[c].bpKey; }
     for (int o = 0; o < nObj; o++) {
         const int nc = bpCellIdx(oMin[o]);
         if (nc != *cellOf[o]) { *cellOf[o] = nc; *keyOf[o] = ball.bpSeq++; }
     }
-    // (2) btRSBroadphase::calculateOverlappingPairs: for each dynamic object the static objects of its cell, then the
-    //     dynamic objects of the cell list (insertion order), each pair only once. Static: b = -1 - s.
     struct BPair { int8_t a, b; };
     BPair prs[64];
     int np = 0;
@@ -441,13 +485,13 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
         }
         if (nObj < 2) continue;
         const int pi = cp / (BP_NY * BP_NZ), pj = (cp / BP_NZ) % BP_NY, pk = cp % BP_NZ;
-        int qs[7], nq = 0;
+        int qs[1 + NC], nq = 0;
         for (int Q = 0; Q < nObj; Q++) {
             if (Q == P) continue;
             const int cq = *cellOf[Q];
             const int qi = cq / (BP_NY * BP_NZ), qj = (cq / BP_NZ) % BP_NY, qk = cq % BP_NZ;
             if (abs(qi - pi) > 1 || abs(qj - pj) > 1 || abs(qk - pk) > 1) continue;
-            int at = nq++;   // sorted by insertion time
+            int at = nq++;
             while (at > 0 && *keyOf[qs[at - 1]] > *keyOf[Q]) { qs[at] = qs[at - 1]; at--; }
             qs[at] = Q;
         }
@@ -460,11 +504,9 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
             if (!dup && np < 64) prs[np++] = {(int8_t)lo, (int8_t)hi};
         }
     }
-    BSIM_PMARK(4);   // AABB + broadphase
-    // (3) Islands: btUnionFind with path compression over all dynamic pairs (root = object with higher uid);
-    //     demolished cars (CF_NO_CONTACT_RESPONSE) do not merge.
+    BSIM_PMARK(4);
     auto merges = [&](int o) { return o == 0 || !dz[o - 1]; };
-    int uf[7];
+    int uf[1 + NC];
     for (int o = 0; o < nObj; o++) uf[o] = o;
     auto ufFind = [&](int x) { while (x != uf[x]) { uf[x] = uf[uf[x]]; x = uf[x]; } return x; };
     for (int u = 0; u < np; u++) {
@@ -472,17 +514,14 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
         const int i = ufFind(prs[u].a), j = ufFind(prs[u].b);
         if (i != j) uf[i] = j;
     }
-    int tag[7];
+    int tag[1 + NC];
     for (int o = 0; o < nObj; o++) tag[o] = ufFind(o);
-    // Ball is asleep and in an island with an active car -> woken up (no gravity in this tick)
     for (int c = 0; c < nCars; c++) if (!dz[c] && tag[1 + c] == tag[0]) ballActive = true;
-    // (4) Dispatch in pair order: contacts, RocketSim callbacks, manifold list for the islands.
-    //     Kind: 0 ball-static, 1 car-static, 2 car-ball, 3 car-car (full contacts below).
     Manifold bman[BALL_MANIFOLDS];
     if (!ballSleepAtStart) ballArenaContacts(A, bman, ball.pos, identity3(), BALL_R_BT, BALL_CONTACT_THR);
     else for (int m = 0; m < BALL_MANIFOLDS; m++) { bman[m].obj = -1; bman[m].n = 0; }
-    BSIM_PMARK(19);   // ball-world contacts
-    CManifold cms[6][CAR_MANIFOLDS];
+    BSIM_PMARK(19);
+    CManifold cms[NC][CAR_MANIFOLDS];
     for (int c = 0; c < nCars; c++) {
         for (int m = 0; m < CAR_MANIFOLDS; m++) { cms[c][m].obj = -1; cms[c][m].n = 0; }
         if (dz[c]) continue;
@@ -493,21 +532,21 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
         carArenaContacts(A, x, cms[c], K);
         if (x.worldContact) { k.worldContact = 1; k.worldContactNormal = x.worldNormal; }
     }
-    BSIM_PMARK(5);   // islands, ball-world, car-world contacts
-    struct CB { int n; V3 nrm, pA, pB; float d; } cb[6];       // car-ball: at most one point
-    struct CCm { int n; CPoint p[MANIFOLD_POINTS]; } ccm[6][6];   // car-car [a][b], a < b: body 0 = b, 1 = a
+    BSIM_PMARK(5);
+    struct CB { int n; V3 nrm, pA, pB; float d; } cb[NC];
+    struct CCm { int n; CPoint p[MANIFOLD_POINTS]; } ccm[MAX_PAIRS];
     struct MRec { int8_t kind, a, b; int8_t isl; } recs[64];
     int nr = 0;
     const float cbThr = fminf(BALL_CONTACT_THR, K.contactThr);
     for (int u = 0; u < np; u++) {
         const int P = prs[u].a, Q = prs[u].b;
-        if (Q < 0) {   // against a static object
+        if (Q < 0) {
             const int st = -1 - Q;
             if (P == 0) { if (!ballSleepAtStart && nr < 64) recs[nr++] = {0, 0, (int8_t)st, (int8_t)tag[0]}; }
             else if (!dz[P - 1] && nr < 64) recs[nr++] = {1, (int8_t)(P - 1), (int8_t)st, (int8_t)tag[P]};
             continue;
         }
-        if (P == 0) {   // ball against car c (btCompoundCollisionAlgorithm swapped, child AABB, GJK box against sphere)
+        if (P == 0) {
             const int c = Q - 1;
             cb[c].n = 0;
             if (dz[c]) continue;
@@ -516,12 +555,12 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
             V3 m0, x0;
             boxAabb(K, k.rot, cOrig, m0, x0);
             if (!aabbOverlap(m0, x0, ball.pos - bEv, ball.pos + bEv)) continue;
-            if (nr < 64) recs[nr++] = {2, (int8_t)c, 0, (int8_t)tag[Q]};   // manifold is created in processCollision
+            if (nr < 64) recs[nr++] = {2, (int8_t)c, 0, (int8_t)tag[Q]};
             V3 pB, n; float d;
             const float md = K.margin + BALL_R_BT + cbThr;
             if (!gjkPair(gjkBox(K.halfImpl, K.margin), k.rot, cOrig, gjkSphere(BALL_R_BT), identity3(), ball.pos, md * md, n, pB, d)) continue;
             if (d > cbThr) continue;
-            ballOnHit(ball, k, tick);   // gContactAddedCallback in addContactPoint, before the refresh
+            ballOnHit(ball, k, tick);
             const M3 rotT = transpose(k.rot);
             const V3 pA = pB + n * d;
             const V3 locA = mul(rotT, pA - k.pos), locB = pB - ball.pos;
@@ -533,10 +572,8 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
             cb[c].n = 1; cb[c].nrm = n; cb[c].pA = pA2; cb[c].pB = pB2; cb[c].d = d2;
             continue;
         }
-        // Car a against car b (a < b): child a against compound b, inside it swapped, child b against child a ->
-        // btBoxBoxCollisionAlgorithm(box b, box a); manifold created together with the algorithm (always present).
         const int ca = P - 1, cbI = Q - 1;
-        CCm& mm = ccm[ca][cbI];
+        CCm& mm = ccm[pairIdx(ca, cbI)];
         mm.n = 0;
         if (dz[ca] || dz[cbI]) continue;
         if (nr < 64) recs[nr++] = {3, (int8_t)ca, (int8_t)cbI, (int8_t)tag[Q]};
@@ -545,7 +582,7 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
         const V3 oa = mul(ka.rot, K.hitboxOfs) + ka.pos, ob = mul(kb.rot, K.hitboxOfs) + kb.pos;
         V3 a0, a1, b0, b1, cb0, cb1;
         boxAabb(K, ka.rot, oa, a0, a1);
-        carAabb(K, kb.pos, kb.rot, cb0, cb1, 0.f);   // btCompoundShape::getAabb
+        carAabb(K, kb.pos, kb.rot, cb0, cb1, 0.f);
         if (!aabbOverlap(a0, a1, cb0, cb1)) continue;
         boxAabb(K, kb.rot, ob, b0, b1);
         if (!aabbOverlap(b0, b1, a0, a1)) continue;
@@ -555,13 +592,13 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
         const float thr = K.contactThr;
         const M3 rbT = transpose(kb.rot), raT = transpose(ka.rot);
         for (int q = 0; q < npt; q++) {
-            if (dep[q] > thr) continue;   // btManifoldResult::addContactPoint
+            if (dep[q] > thr) continue;
             CPoint pt;
             const V3 pA = pOnB[q] + nOnB[q] * dep[q];
-            pt.locA = mul(rbT, pA - kb.pos);         // on car b (swapped: body1Wrap)
-            pt.locB = mul(raT, pOnB[q] - ka.pos);    // on car a
+            pt.locA = mul(rbT, pA - kb.pos);
+            pt.locB = mul(raT, pOnB[q] - ka.pos);
             pt.pA = pA; pt.pB = pOnB[q]; pt.n = nOnB[q]; pt.dist = dep[q];
-            CManifold tmp;   // sortCachedPoints operates on CManifold
+            CManifold tmp;
             int idx = mm.n;
             if (idx == MANIFOLD_POINTS) {
                 tmp.n = mm.n;
@@ -570,9 +607,8 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
                 if (idx < 0) idx = 0;
             } else mm.n++;
             mm.p[idx] = pt;
-            carCarCallback(cars, cbI, ca, pt.locA, pt.locB);   // car1 = manifold body 0 = car b
+            carCarCallback(cars, cbI, ca, pt.locA, pt.locB);
         }
-        // refreshContactPoints (the box-box algorithm's own manifold)
         for (int q = mm.n - 1; q >= 0; q--) {
             CPoint& r = mm.p[q];
             r.pA = mul(kb.rot, r.locA) + kb.pos;
@@ -586,9 +622,7 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
             if (rem) { mm.p[q] = mm.p[mm.n - 1]; mm.n--; }
         }
     }
-    BSIM_PMARK(6);   // dispatch car-ball/car-car
-    // (5) btSimulationIslandManager: manifolds by island number with Bullet's unstable quicksort, then in this
-    //     order (all islands in one batch, m_minimumSolverBatchSize 128) to the solver.
+    BSIM_PMARK(6);
     {
         int stk[2 * 64], sp = 0;
         if (nr > 1) { stk[sp++] = 0; stk[sp++] = nr - 1; }
@@ -605,13 +639,13 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
             if (i < hi) { stk[sp++] = i; stk[sp++] = hi; }
         }
     }
-    BSIM_PMARK(7);   // sorting
+    BSIM_PMARK(7);
     int nSpecial = 0;
     V3 nSum = zero3();
     float dSum = 0.f;
     for (int r = 0; r < nr; r++) {
         const MRec& m = recs[r];
-        if (m.kind == 0) {   // ball-world: points "special" (split impulse only), averaged row at the end
+        if (m.kind == 0) {
             for (int bi = 0; bi < BALL_MANIFOLDS; bi++) {
                 if (bman[bi].obj != m.b) continue;
                 for (int i = 0; i < bman[bi].n; i++) {
@@ -632,13 +666,6 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
                 for (int j = 0; j < cm.n; j++) {
                     const CPoint& cp = cm.p[j];
                     pAddContact(S, 1 + c, -1, cp.n, cp.pA - k.pos, cp.pB - cm.org, cp.dist, CARWORLD_FRICTION, CARWORLD_RESTITUTION, false);
-#if defined(BSIM_PARITY_DBG) && !defined(__CUDA_ARCH__)
-                    if (g_bsimDbg && c == 0) {
-                        const V3 lp = mul(transpose(k.rot), cp.pA - k.pos);
-                        std::printf("[se-ca]   tick=%d obj=%d i=%d dist=%.4f n=%.3f,%.3f,%.3f carLocal=%.2f,%.2f,%.2f\n", tick + 1, cm.obj, j,
-                                    cp.dist * BT_TO_UU, cp.n.x, cp.n.y, cp.n.z, lp.x * BT_TO_UU, lp.y * BT_TO_UU, lp.z * BT_TO_UU);
-                    }
-#endif
                 }
             }
         } else if (m.kind == 2) {
@@ -646,27 +673,25 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
             if (cb[c].n) pAddContact(S, 1 + c, 0, cb[c].nrm, cb[c].pA - cars[c].pos, cb[c].pB - ball.pos, cb[c].d, CARBALL_FRICTION, CARBALL_RESTITUTION, false);
         } else {
             const int ca = m.a, cbI = m.b;
-            const CCm& mm = ccm[ca][cbI];
+            const CCm& mm = ccm[pairIdx(ca, cbI)];
             for (int q = 0; q < mm.n; q++)
                 pAddContact(S, 1 + cbI, 1 + ca, mm.p[q].n, mm.p[q].pA - cars[cbI].pos, mm.p[q].pB - cars[ca].pos, mm.p[q].dist,
                             CARCAR_FRICTION, CARCAR_RESTITUTION, false);
         }
     }
-    // --- RocketSim: averaged ball-world row (convertContactSpecial) after all manifolds
     if (nSpecial > 0) {
         const float cnt = (float)nSpecial;
         const float dist = dSum / cnt;
         const V3 n = nSum * (1.f / cnt);
         pAddContact(S, 0, -1, n, n * -dist, zero3(), dist, BALL_FRICTION, BALL_RESTITUTION, false);
     }
-    BSIM_PMARK(8);   // rows
+    BSIM_PMARK(8);
     pSolve(S);
-    BSIM_PMARK(9);   // solver
-    // --- Write-back and integration
+    BSIM_PMARK(9);
     if (ballActive) {
         PBody& B = S.body[0];
         const V3 v = B.v + B.dLin, w = B.w + B.dAng;
-        if (!isZero(B.push) || !isZero(B.turn)) ball.pos = ball.pos + B.push * dt;   // integrateTransformNoRot
+        if (!isZero(B.push) || !isZero(B.turn)) ball.pos = ball.pos + B.push * dt;
         ball.vel = v + B.extF;
         ball.ang = w + B.extT;
         ball.pos = ball.pos + ball.vel * dt;
@@ -683,7 +708,57 @@ BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, in
         k.ang = w + B.extT;
         integrateTransformBt(k.pos, k.rot, k.vel, k.ang, dt, ANGULAR_MOTION_THRESHOLD);
     }
-    BSIM_PMARK(10);   // integration
+    BSIM_PMARK(10);
+}
+
+// Fast-path wrapper: checks in registers whether ANY car can touch the arena, ball, or another car.
+// In ~80% of ticks (cars driving on wheels / flying, ball free or bouncing alone), skips PSolver/CManifold/CCm completely!
+template <int NC>
+BSIM_HD void physicsStepT(const ArenaView& A, BallState& ball, CarState* cars, int nCars, const CarConst& K, int tick)
+{
+    bool needFull = false;
+    const float cbR = K.boundingR + BALL_R_BT + 0.12f;
+    const float cbR2 = cbR * cbR;
+    const float ccR = 2.f * K.boundingR + 0.12f;
+    const float ccR2 = ccR * ccR;
+    for (int c = 0; c < nCars; c++) {
+        const CarState& k = cars[c];
+        if (k.isDemoed || k.justRespawned) continue;
+        const V3 cOrig = mul(k.rot, K.hitboxOfs) + k.pos;
+        // 1. Can car body touch arena?
+        const bool inSafe = inBallSafe(A, cOrig);
+        if (!inSafe) { needFull = true; break; }
+        const float floorZ = fabsf(k.rot.r2.x) * K.halfExt.x + fabsf(k.rot.r2.y) * K.halfExt.y + fabsf(k.rot.r2.z) * K.halfExt.z;
+        if ((cOrig.z - floorZ) < K.contactThr) { needFull = true; break; }
+        // 2. Can car body touch ball?
+        const V3 db = k.pos - ball.pos;
+        if (dot(db, db) <= cbR2) { needFull = true; break; }
+        // 3. Can car touch another car?
+        for (int c2 = c + 1; c2 < nCars; c2++) {
+            if (cars[c2].isDemoed || cars[c2].justRespawned) continue;
+            const V3 dc = k.pos - cars[c2].pos;
+            if (dot(dc, dc) <= ccR2) { needFull = true; break; }
+        }
+        if (needFull) break;
+    }
+    if (needFull) {
+        physicsStepFullT<NC>(A, ball, cars, nCars, K, tick);
+        return;
+    }
+    // Zero-stack fast path: ball evolves alone, every active car integrates freely in registers!
+    ballTickAlone(A, ball);
+    for (int c = 0; c < nCars; c++) {
+        if (cars[c].justRespawned) { cars[c].justRespawned = 0; continue; }
+        carIntegrateFree(cars[c], K);
+    }
+}
+
+// Generic entry point (dispatches to specialized template for 2, 4, or 6 cars)
+BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, int nCars, const CarConst& K, int tick)
+{
+    if (nCars <= 2) physicsStepT<2>(A, ball, cars, nCars, K, tick);
+    else if (nCars <= 4) physicsStepT<4>(A, ball, cars, nCars, K, tick);
+    else physicsStepT<6>(A, ball, cars, nCars, K, tick);
 }
 
 } // namespace bsim

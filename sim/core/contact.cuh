@@ -199,27 +199,40 @@ BSIM_HD void addBallPoint(Manifold* ms, int obj, V3 pos, const M3& rot, V3 pB, V
 }
 
 // Ball–arena contact search for one tick (fresh manifolds): insert points, then refresh.
-BSIM_HD void ballArenaContacts(const ArenaView& A, Manifold* ms, V3 c, const M3& rot, float r, float thr)
+BSIM_HD bool ballArenaContacts(const ArenaView& A, Manifold* ms, V3 c, const M3& rot, float r, float thr)
 {
+    const float H = ARENA_HEIGHT * UU_TO_BT, X = ARENA_EXTENT_X * UU_TO_BT;
+    const bool inSafe = inBallSafe(A, c);
     for (int i = 0; i < BALL_MANIFOLDS; i++) { ms[i].obj = -1; ms[i].n = 0; }
-    // meshes (triangles in the grid in ascending order = by mesh, then BVH order)
-    uint32_t b, e;
-    cellRange(A.ballGrid, c, b, e);
-    for (uint32_t i = b; i < e; i++) {
-        const uint16_t ti = ldro(A.ballGrid.cellTris + i);
-        const TriData t = loadTri(A.tris + ti);
-        V3 p, n;
-        float d;
-        if (sphereTri(c, r, thr, t, loadInfo(A.triInfo + ti), p, n, d)) addBallPoint(ms, ldro(A.triMesh + ti), c, rot, p, n, d);
+    // Fast-out in open air: guaranteed zero mesh triangles and zero plane contacts!
+    if (inSafe && (c.z - r) >= thr) return false;
+    // meshes (skipped completely in exact mesh-free interior!)
+    if (!inSafe) {
+        uint32_t b, e;
+        cellRange(A.ballGrid, c, b, e);
+        for (uint32_t i = b; i < e; i++) {
+            const uint16_t ti = ldro(A.ballGrid.cellTris + i);
+            const TriData t = loadTri(A.tris + ti);
+            V3 p, n;
+            float d;
+            if (sphereTri(c, r, thr, t, loadInfo(A.triInfo + ti), p, n, d)) addBallPoint(ms, ldro(A.triMesh + ti), c, rot, p, n, d);
+        }
     }
     // planes (RocketSim adds them in addition to the meshes; btConvexPlaneCollisionAlgorithm)
-    const float H = ARENA_HEIGHT * UU_TO_BT, X = ARENA_EXTENT_X * UU_TO_BT;
     { const float d = c.z - r;       if (d < thr) addBallPoint(ms, OBJ_PLANE0 + 0, c, rot, v3(c.x, c.y, 0.f), v3(0, 0, 1), d); }
-    { const float d = H - (c.z + r); if (d < thr) addBallPoint(ms, OBJ_PLANE0 + 1, c, rot, v3(c.x, c.y, H), v3(0, 0, -1), d); }
-    { const float d = c.x - r + X;   if (d < thr) addBallPoint(ms, OBJ_PLANE0 + 2, c, rot, v3(-X, c.y, c.z), v3(1, 0, 0), d); }
-    { const float d = X - (c.x + r); if (d < thr) addBallPoint(ms, OBJ_PLANE0 + 3, c, rot, v3(X, c.y, c.z), v3(-1, 0, 0), d); }
-    for (int i = 0; i < BALL_MANIFOLDS; i++)
-        if (ms[i].obj >= 0 && ms[i].n > 0) manifoldRefresh(ms[i], c, rot, thr);
+    if (!inSafe) {
+        { const float d = H - (c.z + r); if (d < thr) addBallPoint(ms, OBJ_PLANE0 + 1, c, rot, v3(c.x, c.y, H), v3(0, 0, -1), d); }
+        { const float d = c.x - r + X;   if (d < thr) addBallPoint(ms, OBJ_PLANE0 + 2, c, rot, v3(-X, c.y, c.z), v3(1, 0, 0), d); }
+        { const float d = X - (c.x + r); if (d < thr) addBallPoint(ms, OBJ_PLANE0 + 3, c, rot, v3(X, c.y, c.z), v3(-1, 0, 0), d); }
+    }
+    bool any = false;
+    for (int i = 0; i < BALL_MANIFOLDS; i++) {
+        if (ms[i].obj >= 0 && ms[i].n > 0) {
+            manifoldRefresh(ms[i], c, rot, thr);
+            if (ms[i].n > 0) any = true;
+        }
+    }
+    return any;
 }
 
 } // namespace bsim

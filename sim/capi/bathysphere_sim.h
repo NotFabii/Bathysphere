@@ -32,6 +32,15 @@ BSIM_API void* bsim_create(void* arena, int n_sims, int n_cars, int tick_skip, u
 BSIM_API void bsim_free(void* env);
 BSIM_API int bsim_state_width(int n_cars);
 
+// Body preset IDs (Psyonix exact hitboxes):
+//   0 = Octane, 1 = Dominus, 2 = Plank, 3 = Breakout, 4 = Hybrid, 5 = Merc
+#define BSIM_BODY_OCTANE   0
+#define BSIM_BODY_DOMINUS  1
+#define BSIM_BODY_PLANK    2
+#define BSIM_BODY_BREAKOUT 3
+#define BSIM_BODY_HYBRID   4
+#define BSIM_BODY_MERC     5
+
 // Random kickoff for every sim with mask[i] != 0 (mask == NULL: all sims).
 BSIM_API int bsim_reset(void* env, const uint8_t* mask, void* stream);
 // Runs tick_skip ticks with fixed controls [n_sims][n_cars][8]. goal[i] is set to 0 (no goal), 1 (blue scored) or
@@ -39,3 +48,7 @@ BSIM_API int bsim_reset(void* env, const uint8_t* mask, void* stream);
 BSIM_API int bsim_step(void* env, const float* controls, int32_t* goal, void* stream);
 // Writes the state of all sims to out [n_sims][state_width].
 BSIM_API int bsim_export(void* env, float* out, void* stream);
+// Sets the car body preset (0..5, default Octane=0) for all cars in env.
+BSIM_API int bsim_set_body(void* env, int body_id);
+// Writes arbitrary states [n_sims][state_width] (same layout as bsim_export) into sims where mask[i] != 0 (mask == NULL: all sims).
+BSIM_API int bsim_set_state(void* env, const float* state_in, const uint8_t* mask, void* stream);

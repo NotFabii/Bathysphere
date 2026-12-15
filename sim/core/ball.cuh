@@ -140,42 +140,100 @@ BSIM_HD void ballPush(const BallState& b, const Manifold* man, bool haveAvg, V3 
         for (int i = 0; i < nr; i++) rowSolve(rows[i], BALL_INV_MASS, push, turn);
 }
 
-// One ball tick without cars (phase 1). Sequence as in RocketSim Arena::_Step + Bullet step.
-BSIM_HD void ballTickAlone(const ArenaView& A, BallState& b)
+// Ball-arena contact solve kept noinline so open-air ball ticks reserve zero manifold/row stack.
+BSIM_HD_NOINLINE void ballTickArenaContact(const ArenaView& A, BallState& b, V3 ext)
 {
-    // RocketSim Arena::Step: a ball with v = 0 and w = 0 (exactly) sleeps, otherwise it is active. So Bullet's own
-    // deactivation never applies (it would be overwritten again every tick).
-    b.sleeping = isZero(b.vel) && isZero(b.ang);
-    if (b.sleeping) return;
-    b.vel *= powf(1.f - BALL_DRAG, TICK_DT);                          // btRigidBody::applyDamping
-    const V3 ext = v3(0.f, 0.f, GRAVITY_Z * UU_TO_BT * TICK_DT);      // gravity as external impulse
     const V3 vExt = b.vel + ext;
     V3 dLin = zero3(), dAng = zero3();
-    Manifold man[BALL_MANIFOLDS];   // RocketSim's broadphase recreates all pairs every tick -> fresh manifolds
-    ballArenaContacts(A, man, b.pos, identity3(), BALL_R_BT, BALL_CONTACT_THR);
-    Row1 nr, fr;
-    V3 nAvg = zero3();
-    float distAvg = 0.f;
-    const bool have = ballWorldRows(b, man, b.vel, vExt, b.ang, nr, fr, nAvg, distAvg);
-    if (have) {
-        for (int it = 0; it < SOLVER_ITERATIONS; it++) {
-            rowSolve(nr, BALL_INV_MASS, dLin, dAng);
-            if (nr.applied > 0.f) {
-                fr.lo = -BALL_FRICTION * nr.applied;
-                fr.hi = BALL_FRICTION * nr.applied;
-                rowSolve(fr, BALL_INV_MASS, dLin, dAng);
+    Manifold man[BALL_MANIFOLDS];
+    if (ballArenaContacts(A, man, b.pos, identity3(), BALL_R_BT, BALL_CONTACT_THR)) {
+        Row1 nr, fr;
+        V3 nAvg = zero3();
+        float distAvg = 0.f;
+        const bool have = ballWorldRows(b, man, b.vel, vExt, b.ang, nr, fr, nAvg, distAvg);
+        if (have) {
+            for (int it = 0; it < SOLVER_ITERATIONS; it++) {
+                rowSolve(nr, BALL_INV_MASS, dLin, dAng);
+                if (nr.applied > 0.f) {
+                    fr.lo = -BALL_FRICTION * nr.applied;
+                    fr.hi = BALL_FRICTION * nr.applied;
+                    rowSolve(fr, BALL_INV_MASS, dLin, dAng);
+                }
             }
         }
+        V3 push, turn;
+        ballPush(b, man, have, nAvg, distAvg, push, turn);
+        (void)turn;
+        b.vel = b.vel + dLin + ext;
+        b.ang = b.ang + dAng;
+        b.pos += push * TICK_DT;
+        b.pos += b.vel * TICK_DT;
+        return;
     }
-    V3 push, turn;
-    ballPush(b, man, have, nAvg, distAvg, push, turn);
+    b.vel = vExt;
+    b.pos += b.vel * TICK_DT;
+}
+
+// Zero-stack exact ball tick when ball is guaranteed inside the mesh-free interior (open air OR flat floor z=0).
+// Mathematically identical to Bullet's 10-iteration solver on a single z=0 plane (normal and tangential rows decouple!).
+BSIM_HD void ballTickSafeInterior(BallState& b)
+{
+    b.sleeping = isZero(b.vel) && isZero(b.ang) && (b.pos.z <= (BALL_REST_Z + 1.f) * UU_TO_BT);
+    if (b.sleeping) return;
+    b.vel *= powf(1.f - BALL_DRAG, TICK_DT);
+    const V3 ext = v3(0.f, 0.f, GRAVITY_Z * UU_TO_BT * TICK_DT);
+    const float dist = b.pos.z - BALL_R_BT;
+    if (dist >= BALL_CONTACT_THR) {
+        b.vel += ext;
+        b.pos += b.vel * TICK_DT;
+        return;
+    }
+    const V3 vExt = b.vel + ext;
+    V3 dLin = zero3(), dAng = zero3();
+    // Single floor contact: n = (0,0,1), rel = (0,0,-r) -> rxn = 0 -> decoupled normal & friction!
+    float rest = fabsf(b.vel.z) < RESTITUTION_VEL_THRESH_BT ? 0.f : BALL_RESTITUTION * -b.vel.z;
+    if (rest < 0.f) rest = 0.f;
+    const float nrApplied = fmaxf(0.f, (rest - vExt.z) * BALL_MASS_BT);
+    dLin.z = BALL_INV_MASS * nrApplied;
+    if (nrApplied > 0.f) {
+        const float r = BALL_R_BT;
+        const float vx = vExt.x - b.ang.y * r;
+        const float vy = vExt.y + b.ang.x * r;
+        const float l2 = vx * vx + vy * vy;
+        if (l2 > 1.1920929e-7f) {
+            const float invL = 1.f / sqrtf(l2);
+            const float lx = vx * invL, ly = vy * invL;
+            const float denom = BALL_INV_MASS + r * r * BALL_INV_I;
+            const float fMax = BALL_FRICTION * nrApplied;
+            const float rvf = l2 * invL;
+            float fi = -rvf / denom;
+            if (fi < -fMax) fi = -fMax;
+            else if (fi > fMax) fi = fMax;
+            dLin.x = lx * (BALL_INV_MASS * fi);
+            dLin.y = ly * (BALL_INV_MASS * fi);
+            dAng.x = (r * ly) * (BALL_INV_I * fi);
+            dAng.y = (-r * lx) * (BALL_INV_I * fi);
+        }
+    }
+    const float pushZ = dist < 0.f ? (-dist * SOLVER_ERP2 / TICK_DT) : 0.f;
     b.vel = b.vel + dLin + ext;
     b.ang = b.ang + dAng;
-    // RocketSim ArenaConfig::noBallRot = true: the ball is integrated without rotation (integrateTransformNoRot),
-    // its orientation stays the identity matrix. Push (split impulse) and velocity only move the position.
-    (void)turn;
-    b.pos += push * TICK_DT;
+    b.pos.z += pushZ * TICK_DT;
     b.pos += b.vel * TICK_DT;
+}
+
+// One ball tick without cars: zero-stack fast path in open air / flat floor, noinline contact solve near walls/corners.
+BSIM_HD void ballTickAlone(const ArenaView& A, BallState& b)
+{
+    if (inBallSafe(A, b.pos)) {
+        ballTickSafeInterior(b);
+        return;
+    }
+    b.sleeping = isZero(b.vel) && isZero(b.ang) && (b.pos.z <= (BALL_REST_Z + 1.f) * UU_TO_BT);
+    if (b.sleeping) return;
+    b.vel *= powf(1.f - BALL_DRAG, TICK_DT);
+    const V3 ext = v3(0.f, 0.f, GRAVITY_Z * UU_TO_BT * TICK_DT);
+    ballTickArenaContact(A, b, ext);
 }
 
 // end of tick: velocity cache, clamping (RocketSim Ball::_FinishPhysicsTick)

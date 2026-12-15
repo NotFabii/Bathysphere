@@ -175,13 +175,9 @@ BSIM_HD void carTriContact(CarWorldCtx& x, CManifold* ms, const CarConst& K, V3 
     cp->pB = pb; cp->n = nn; cp->locB = pb - zero3();
 }
 
-// Car–arena contact search for one tick. Order of manifolds = order of the static objects
-// (meshes in file order, then floor, ceiling, wall -x, wall +x), refreshContactPoints per object at the end.
-BSIM_HD void carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, const CarConst& K)
+// Mesh-triangle car contact loop kept noinline so hot kernels don't reserve GJK/triangle registers in open field.
+BSIM_HD_NOINLINE void carMeshContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, const CarConst& K, V3 cOrig)
 {
-    for (int i = 0; i < CAR_MANIFOLDS; i++) { ms[i].obj = -1; ms[i].n = 0; }
-    const V3 cOrig = mul(x.rot, K.hitboxOfs) + x.pos;   // child transform (offset without rotation)
-    // btBoxShape::getAabb (btTransformAabb): extent = half-extents incl. margin times |R|, extra margin 0
     const M3 aR = {v3(fabsf(x.rot.r0.x), fabsf(x.rot.r0.y), fabsf(x.rot.r0.z)), v3(fabsf(x.rot.r1.x), fabsf(x.rot.r1.y), fabsf(x.rot.r1.z)),
                    v3(fabsf(x.rot.r2.x), fabsf(x.rot.r2.y), fabsf(x.rot.r2.z))};
     const V3 ext = mul(aR, K.halfExt);
@@ -200,13 +196,36 @@ BSIM_HD void carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms,
         carTriContact(x, ms, K, cOrig, Rinv, aMin, aMax, loadTri(A.tris + ti), loadInfo(A.triInfo + ti), mesh);
     }
     if (curMesh >= 0) for (int k = 0; k < CAR_MANIFOLDS; k++) if (ms[k].obj == curMesh && ms[k].n > 0) cManifoldRefresh(ms[k], x);
+}
+
+// Car–arena contact search for one tick. Returns true if any contact point exists after refresh.
+BSIM_HD bool carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, const CarConst& K)
+{
+    const V3 cOrig = mul(x.rot, K.hitboxOfs) + x.pos;
+    const bool inSafe = inBallSafe(A, cOrig);
+    // Fast-out when car body is safely above floor & inside mesh-free interior (very common while driving/flying!)
+    if (inSafe) {
+        const float floorZ = fabsf(x.rot.r2.x) * K.halfExt.x + fabsf(x.rot.r2.y) * K.halfExt.y + fabsf(x.rot.r2.z) * K.halfExt.z;
+        if ((cOrig.z - floorZ) >= x.thr) {
+            ms[0].obj = -1; ms[0].n = 0;
+            return false;
+        }
+    }
+    for (int i = 0; i < CAR_MANIFOLDS; i++) { ms[i].obj = -1; ms[i].n = 0; }
+    if (!inSafe) carMeshContacts(A, x, ms, K, cOrig);
     const float H = ARENA_HEIGHT * UU_TO_BT, X = ARENA_EXTENT_X * UU_TO_BT;
     carPlaneContact(x, ms, 0, K, cOrig, v3(0, 0, 1), v3(0, 0, 0));
-    carPlaneContact(x, ms, 1, K, cOrig, v3(0, 0, -1), v3(0, 0, H));
-    carPlaneContact(x, ms, 2, K, cOrig, v3(1, 0, 0), v3(-X, 0, H / 2));
-    carPlaneContact(x, ms, 3, K, cOrig, v3(-1, 0, 0), v3(X, 0, H / 2));
-    for (int i = 0; i < CAR_MANIFOLDS; i++)
+    if (!inSafe) {
+        carPlaneContact(x, ms, 1, K, cOrig, v3(0, 0, -1), v3(0, 0, H));
+        carPlaneContact(x, ms, 2, K, cOrig, v3(1, 0, 0), v3(-X, 0, H / 2));
+        carPlaneContact(x, ms, 3, K, cOrig, v3(-1, 0, 0), v3(X, 0, H / 2));
+    }
+    bool any = false;
+    for (int i = 0; i < CAR_MANIFOLDS; i++) {
         if (ms[i].obj >= OBJ_PLANE0 && ms[i].n > 0) cManifoldRefresh(ms[i], x);
+        if (ms[i].obj >= 0 && ms[i].n > 0) any = true;
+    }
+    return any;
 }
 
 // solver row: car vs. static world

@@ -4,16 +4,21 @@ Bathysphere's simulator is an independent CUDA implementation. It contains no co
 below, but it reproduces their behaviour closely, and several routines are close ports. Each affected source file
 says so in its header.
 
-## RocketSim
+## RocketSim & RocketGPU
 
 Physics reference: game constants, tick order, vehicle model (suspension, friction, jump, flip, air control,
-auto-roll), boost pads, kickoff and respawn positions are reproduced from RocketSim v2.2.1.
+auto-roll), boost pads, kickoff and respawn positions are reproduced from RocketSim v2.2.1 and updated with
+real-game physics constants and rules documented in RocketGPU (all 6 Psyonix car body presets, exact ball mass/radius,
+14.5 uu max suspension travel, same-tick wheel friction, wheel-on-ball flip resets, boost pad ±2302 coordinates,
+bump curves, and 5-point ball-car extra-impulse curve).
 https://github.com/ZealanL/RocketSim
+https://github.com/thecosmicskye/RocketGPU
 
 ```
 MIT License
 
 Copyright (c) 2022 ZealanL
+Copyright (c) 2026 Cosmic Skye (RocketGPU)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

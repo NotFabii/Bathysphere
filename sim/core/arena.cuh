@@ -48,7 +48,20 @@ struct ArenaView {
     const uint32_t* bpCellStart = nullptr;   // BP_CELLS + 1
     const uint8_t* bpCellStatics = nullptr;
     const V3* staticAabb = nullptr;          // 2 * N_STATICS: min, max
+    // Exact host-computed mesh-free octagonal interior bounds (BT): inside |x|<safeX && |y|<safeY && |x|+|y|<safeDiag && z<safeZMax,
+    // the corresponding triangle grid is guaranteed 100% empty (zero global memory lookups).
+    float ballSafeX = 0.f, ballSafeY = 0.f, ballSafeDiag = 0.f, ballSafeZMax = 0.f;
+    float wheelSafeX = 0.f, wheelSafeY = 0.f, wheelSafeDiag = 0.f, wheelSafeZMax = 0.f;
 };
+
+BSIM_HD bool inBallSafe(const ArenaView& A, V3 p) {
+    const float ax = fabsf(p.x), ay = fabsf(p.y);
+    return ax < A.ballSafeX && ay < A.ballSafeY && (ax + ay) < A.ballSafeDiag && p.z < A.ballSafeZMax;
+}
+BSIM_HD bool inWheelSafe(const ArenaView& A, V3 p) {
+    const float ax = fabsf(p.x), ay = fabsf(p.y);
+    return ax < A.wheelSafeX && ay < A.wheelSafeY && (ax + ay) < A.wheelSafeDiag && p.z < A.wheelSafeZMax;
+}
 
 // btRSBroadphase grid with RocketSim's ArenaConfig defaults (minPos/maxPos/maxAABBLen, HEAVY)
 constexpr int N_STATICS = 20;

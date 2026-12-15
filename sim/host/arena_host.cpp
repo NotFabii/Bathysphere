@@ -423,7 +423,50 @@ bool ArenaHost::load(const std::string& meshDir, float cellUU, float ballRadiusU
     // Separate finer grid (cell 32 uu, radius 54 uu): a triangle hit by a ray starting in the cell lies at most
     // ray length from the start point, i.e. at most half the cell diagonal + 49.6 uu from the cell centre -> in the
     // list. Lists sorted ascending by triangle index like the car grid -> same hits in the same order.
-    buildGrid(wheelGrid, tris, 32.f, 54.f);
+    buildGrid(wheelGrid, tris, 32.f, 56.f);
+    // Compute exact mesh-free octagonal interior (BT) for zero-lookup fast path covering open field + goal boxes!
+    auto computeSafeOctagon = [](const GridHost& g, float& safeX, float& safeY, float& safeDiag, float& safeZMax) {
+        float sx = 3900.f * UU_TO_BT, sy = 4900.f * UU_TO_BT, sd = 7800.f * UU_TO_BT, sz = 1800.f * UU_TO_BT;
+        for (int pass = 0; pass < 6; pass++) {
+            bool clean = true;
+            for (int iz = 0; iz < g.nz; iz++) {
+                const float cz0 = g.origin.z + iz * g.cell;
+                if (cz0 >= sz) continue;
+                for (int iy = 0; iy < g.ny; iy++) {
+                    const float cy0 = g.origin.y + iy * g.cell, cy1 = cy0 + g.cell;
+                    if (cy1 <= -sy || cy0 >= sy) continue;
+                    const float ay = (cy0 <= 0.f && cy1 >= 0.f) ? 0.f : std::min(std::fabs(cy0), std::fabs(cy1));
+                    for (int ix = 0; ix < g.nx; ix++) {
+                        const float cx0 = g.origin.x + ix * g.cell, cx1 = cx0 + g.cell;
+                        if (cx1 <= -sx || cx0 >= sx) continue;
+                        const float ax = (cx0 <= 0.f && cx1 >= 0.f) ? 0.f : std::min(std::fabs(cx0), std::fabs(cx1));
+                        if (ax + ay >= sd) continue;
+                        const int c = (iz * g.ny + iy) * g.nx + ix;
+                        if (g.cellStart[c] != g.cellStart[c + 1]) {
+                            // Decide whether this cell is ceiling, side wall, back wall, or diagonal corner
+                            if (cz0 > 1200.f * UU_TO_BT && cz0 < sz) {
+                                sz = cz0 - g.cell;
+                            } else if (ax > 2000.f * UU_TO_BT && ay > 2800.f * UU_TO_BT) {
+                                sd = std::min(sd, ax + ay - g.cell * 1.5f);
+                            } else if (ax / (sx + 1e-6f) > ay / (sy + 1e-6f)) {
+                                sx = std::min(sx, ax - g.cell);
+                            } else {
+                                sy = std::min(sy, ay - g.cell);
+                            }
+                            clean = false;
+                        }
+                    }
+                }
+            }
+            if (clean) break;
+        }
+        safeX = std::max(0.f, sx);
+        safeY = std::max(0.f, sy);
+        safeDiag = std::max(0.f, sd);
+        safeZMax = std::max(0.f, sz);
+    };
+    computeSafeOctagon(ballGrid, ballSafeX, ballSafeY, ballSafeDiag, ballSafeZMax);
+    computeSafeOctagon(wheelGrid, wheelSafeX, wheelSafeY, wheelSafeDiag, wheelSafeZMax);
     return true;
 }
 

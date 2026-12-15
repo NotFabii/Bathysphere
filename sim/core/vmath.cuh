@@ -27,11 +27,14 @@ __device__ __forceinline__ void bsimPMark(int id)
 
 #if defined(__CUDACC__) && defined(__CUDA_ARCH__)
 #define BSIM_HD __host__ __device__ __forceinline__
+#define BSIM_HD_NOINLINE __host__ __device__ __noinline__
 #elif defined(__CUDACC__)
 // nvcc host pass: no __forceinline__, otherwise MSVC inlines the whole physics tree (>11 GB, hours)
 #define BSIM_HD __host__ __device__ inline
+#define BSIM_HD_NOINLINE __host__ __device__ __noinline__
 #else
 #define BSIM_HD inline
+#define BSIM_HD_NOINLINE inline
 #endif
 
 namespace bsim {

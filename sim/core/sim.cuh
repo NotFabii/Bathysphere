@@ -34,32 +34,50 @@ BSIM_HD void simInit1(SimState1& s, V3 ballPos, V3 ballVel, V3 ballAng, const Ca
     bpInitProxies(s.ball, s.cars, nCars);
 }
 
-// btContactSolverInfo::m_timeStep is 1/60 before the first step of a RocketSim arena
-BSIM_HD float simErpDt(int tick) { return tick == 0 ? 1.f / 60.f : TICK_DT; }
+// Real Rocket League: solver_dt is always 1/120 for the step (extraPushback uses 1/60 internally in car.cuh)
+BSIM_HD float simErpDt(int /*tick*/) { return TICK_DT; }
 
-// Rest of a tick after carPreTick of all cars: pads, physics (serial, in Bullet's order), PostTick per car,
-// pad pickup, ball finish. Kept separate so the GPU can compute carPreTick with one thread per car.
-BSIM_HD void simTickRest(const ArenaView& A, SimState1& s, const Controls* ctl, const CarConst& K)
+// Rest of a tick after carPreTick of all cars: pads, physics, PostTick per car, pad pickup, ball finish.
+template <int NC>
+BSIM_HD void simTickRestT(const ArenaView& A, BallState& ball, CarState* cars, PadState& pads, int& tick, int nCars, const Controls* ctl, const CarConst& K)
 {
     PadTick pt;
-    if (s.nCars > 0) padsPreTick(s.pads, pt);
+    if (nCars > 0) padsPreTick(pads, pt);
     BSIM_PMARK(2);   // padsPreTick
-    physicsStep(A, s.ball, s.cars, s.nCars, K, s.tick);
+    physicsStepT<NC>(A, ball, cars, nCars, K, tick);
     BSIM_PMARK(-1);
-    for (int c = 0; c < s.nCars; c++) { carPostTick(s.cars[c], ctl[c]); carFinish(s.cars[c]); padsCheckCar(s.pads, pt, s.cars[c], c, K); }
+    for (int c = 0; c < nCars; c++) { carPostTick(cars[c], ctl[c]); carFinish(cars[c]); padsCheckCar(pads, pt, cars[c], c, K); }
     BSIM_PMARK(11);   // PostTick, Finish, pad check
-    if (s.nCars > 0) padsPostTick(s.pads, pt, s.cars, s.nCars);
-    ballFinish(s.ball);
+    if (nCars > 0) padsPostTick(pads, pt, cars, nCars);
+    ballFinish(ball);
     BSIM_PMARK(12);   // padsPostTick, ballFinish
-    s.tick++;
+    tick++;
 }
 
-// One tick as in RocketSim Arena::Step: carPreTick per car (depends only on that car), then the rest.
+BSIM_HD void simTickRest(const ArenaView& A, SimState1& s, const Controls* ctl, const CarConst& K)
+{
+    if (s.nCars <= 2) simTickRestT<2>(A, s.ball, s.cars, s.pads, s.tick, s.nCars, ctl, K);
+    else if (s.nCars <= 4) simTickRestT<4>(A, s.ball, s.cars, s.pads, s.tick, s.nCars, ctl, K);
+    else simTickRestT<6>(A, s.ball, s.cars, s.pads, s.tick, s.nCars, ctl, K);
+}
+
+// One tick templated by car count (zero wasted stack for 1v1 / 2v2!)
+template <int NC>
+BSIM_HD void simTickT(const ArenaView& A, BallState& ball, CarState* cars, PadState& pads, int& tick, const Controls* ctl, const CarConst& K)
+{
+    const float erpDt = TICK_DT;
+    BSIM_PMARK(-1);
+    for (int c = 0; c < NC; c++) carPreTick(A, cars[c], ctl[c], K, erpDt, &ball, cars, NC, c);
+    BSIM_PMARK(1);
+    simTickRestT<NC>(A, ball, cars, pads, tick, NC, ctl, K);
+}
+
+// One tick: carPreTick per car (with dynamic wheel raycasts against ball & other cars), then physics + post-tick.
 BSIM_HD void simTick1K(const ArenaView& A, SimState1& s, const Controls* ctl, const CarConst& K)
 {
     const float erpDt = simErpDt(s.tick);
     BSIM_PMARK(-1);
-    for (int c = 0; c < s.nCars; c++) carPreTick(A, s.cars[c], ctl[c], K, erpDt);
+    for (int c = 0; c < s.nCars; c++) carPreTick(A, s.cars[c], ctl[c], K, erpDt, &s.ball, s.cars, s.nCars, c);
     BSIM_PMARK(1);   // carPreTick: remainder (boost, free integration, etc.)
     simTickRest(A, s, ctl, K);
 }

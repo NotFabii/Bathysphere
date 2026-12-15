@@ -490,8 +490,8 @@ BSIM_HD int dBoxBox2(const float* p1, const float* R1, const float* side1, const
 } // namespace bb
 
 // btBoxBoxDetector::getClosestPoints. he = getHalfExtentsWithMargin(). See the file header.
-BSIM_HD int boxBoxContacts(const M3& R0, V3 o0, V3 he0, const M3& R1, V3 o1, V3 he1, float maxDist2,
-                         V3 normalOnB[4], V3 pointOnB[4], float depth[4])
+BSIM_HD_NOINLINE int boxBoxContacts(const M3& R0, V3 o0, V3 he0, const M3& R1, V3 o1, V3 he1, float maxDist2,
+                                    V3 normalOnB[4], V3 pointOnB[4], float depth[4])
 {
     (void)maxDist2;
     // dMatrix3: R[row*4 + column] = basis[row][column]

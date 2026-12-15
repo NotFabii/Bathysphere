@@ -50,23 +50,23 @@ BSIM_HD void kickoffCars(CarState* cars, int nCars, const int* order)
             V3 pos = v3(p[0], p[1], 17.f);   // CAR_SPAWN_REST_Z
             float yaw = p[2];
             if (team == 1) { pos = v3(pos.x * -1.f, pos.y * -1.f, pos.z * 1.f); yaw = (float)((double)yaw + 3.14159265358979323846); }
-            carResetState(cars[c], pos, yaw, 100.f / 3.f);
+            carResetState(cars[c], pos, yaw, 33.3f);
             i++;
         }
     }
 }
 
-// Car::Respawn (Soccar respawn locations, CAR_RESPAWN_Z = 36, boost = carSpawnBoostAmount)
-BSIM_HD void carRespawn(CarState& c)
+// Car::Respawn (Soccar respawn locations, real RL Octane spawn_z = 36.02, boost = 33.3)
+BSIM_HD void carRespawn(CarState& c, float spawnZ = 36.02f)
 {
     const float L[4][2] = {{-2304.f, -4608.f}, {-2688.f, -4608.f}, {2304.f, -4608.f}, {2688.f, -4608.f}};
     unsigned s = (unsigned)c.rngState * 1664525u + 1013904223u;
     c.rngState = (int)s;
     const int idx = (int)((s >> 16) % 4u);
     const bool blue = c.team == 0;
-    const V3 pos = v3(L[idx][0], L[idx][1] * (blue ? 1.f : -1.f), 36.f);
+    const V3 pos = v3(L[idx][0], L[idx][1] * (blue ? 1.f : -1.f), spawnZ);
     const float yaw = (float)(1.57079632679489661923 + (blue ? 0.0 : 3.14159265358979323846));
-    carResetState(c, pos, yaw, 100.f / 3.f);
+    carResetState(c, pos, yaw, 33.3f);
     c.justRespawned = 1;
 }
 
