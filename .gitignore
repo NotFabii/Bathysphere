@@ -8,3 +8,4 @@ collision_meshes/
 *.pt
 tools/parity/build/
 tools/parity/results/
+*.egg-info/

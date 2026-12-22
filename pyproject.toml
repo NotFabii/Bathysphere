@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bathysphere-sim"
+version = "0.1.0"
+description = "GPU-native Rocket League simulator with a PPO learner that never leaves the GPU"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+# Install the CUDA build of PyTorch first (https://pytorch.org); pip's default wheel on Windows is CPU-only.
+dependencies = ["torch>=2.1"]
+
+[project.optional-dependencies]
+render = ["pillow>=10"]
+parity = ["numpy", "pandas"]
+
+[project.urls]
+Repository = "https://github.com/NotFabii/Bathysphere"
+
+[tool.setuptools]
+packages = ["bathysphere"]
+
+[tool.setuptools.package-data]
+bathysphere = ["lib/*.dll", "lib/*.so"]

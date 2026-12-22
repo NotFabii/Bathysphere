@@ -19,6 +19,7 @@ def main():
     ap.add_argument("--modes", default="1", help="team sizes, e.g. 1 or 1,2,3 (one env per mode, trained together)")
     ap.add_argument("--tick-skip", type=int, default=8)
     ap.add_argument("--batch", type=int, default=100_000)
+    ap.add_argument("--minibatch", type=int, default=12_500, help="raise it together with --batch: larger is much faster")
     ap.add_argument("--iterations", type=int, default=1_000_000)
     ap.add_argument("--out", default="runs/default")
     ap.add_argument("--save-every", type=int, default=100)
@@ -28,7 +29,7 @@ def main():
 
     modes = [int(m) for m in args.modes.split(",")]
     envs = [Env(args.meshes, args.sims, team_size=m, tick_skip=args.tick_skip, seed=args.seed + 1000 * m) for m in modes]
-    ppo = PPO(envs, PPOConfig(batch_size=args.batch))
+    ppo = PPO(envs, PPOConfig(batch_size=args.batch, minibatch_size=args.minibatch))
     if args.resume:
         ppo.load(args.resume)
     os.makedirs(args.out, exist_ok=True)

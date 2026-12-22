@@ -1,80 +1,79 @@
 # Bathysphere
 
-A high-throughput Rocket League (Soccar) simulator that runs entirely on the GPU, plus a zero-sync GPU-native PPO
-learner that keeps the whole training loop on the GPU (`simulation -> observations -> policy -> simulation`, no per-step
-CPU round trips).
+**A Rocket League simulator that runs entirely on the GPU, with a PPO learner that never leaves it.**
 
-## Physics & accuracy
+![One match, then hundreds: all simulated in a single batch on one GPU](docs/media/wall.gif)
 
-Originally built as a CUDA port of [RocketSim](https://github.com/ZealanL/RocketSim) v2.2.1 (with Bullet 3.24 contact
-ordering), Bathysphere has been upgraded with real-game Rocket League physics mechanics and constants documented in
-[RocketGPU](https://github.com/thecosmicskye/RocketGPU):
+*An agent trained with this repository's baseline learner for about 11 minutes (511 million steps) on one RTX 4060. Every match above is part of the
+same GPU batch. Rendered with [`examples/render.py`](examples/render.py).*
 
-- **All 6 official Psyonix car hitbox presets:** `octane`, `dominus`, `plank`, `breakout`, `hybrid`, and `merc`
-  (exact published + 2.5 uu collision boxes, inertia, wheel offsets/radii/rest lengths, steer & powerslide curves, spawn Z)
-- **True 4-wheel flip resets on the ball** and wheel-on-car contacts (dynamic wheel raycasts against the ball & other cars,
-  with real-game unit `-n` wheel-on-ball impulse)
-- **Zero-lag same-tick wheel physics:** drive, brake, steer, and powerslide friction run on the current tick (eliminating
-  RocketSim's 1-tick wheel delay), with real-game `14.5 uu` max suspension travel and `1/60 s` `extraPushback`
-- **Real-game constants & rules:** exact ball mass (`30.000002`) & radius (`91.24999 uu`), 5-point ball–car extra-impulse
-  curve, exact ground/air bump curves, real jump & same-tick flip torque (with `0.041 s` dodge-cancel gate), `33.3` boost
-  consumption/spawn, `±2302` small pad coordinates, ground-only ball sleep
-- **Arbitrary GPU state setting** via `Sim.set_state(state, mask=None)`
+Self-play reinforcement learning needs billions of steps, and physics on the CPU is usually the bottleneck. Bathysphere
+puts physics, observations, rewards, policy and PPO on one CUDA stream, so no training data passes through the CPU.
+One consumer GPU is enough for real multi-agent experiments.
 
-Verified directly GPU-vs-GPU against RocketGPU CUDA (`sm_120`, 120 ticks = 1 s gameplay on RTX 5060 Ti):
-
-| Scenario (120 ticks) | Ball Pos Diff | Car Pos Diff | `on_ground` / Flip-Reset Tick Diffs |
-|---|---:|---:|---:|
-| `ball_corner_bounce` | **0.215 uu** | 0.031 uu | **0** |
-| `car_drive_boost` | 0.000 uu | **0.162 uu** | **0** |
-| `car_powerslide` | 0.000 uu | **0.783 uu** | **0** |
-| `car_front_flip` | 0.000 uu | **1.355 uu** | **0** |
-| `car_hits_ball` | **1.755 uu** | **0.339 uu** | **0** |
-| `wheel_on_ball_reset` (4-wheel flip reset, 40 ticks) | **0.022 uu** | 4.840 uu | **0** |
-| `car_car_bump` | 0.000 uu | **7.476 uu** | **0** |
-| `car_car_demo` | 0.000 uu | **1.469 uu** | **0** |
-
-All 6 car body presets (`octane` .. `merc`) match RocketGPU within `0.90–1.36 uu` position and `≤ 0.11°` rotation with
-`0` ground tick diffs over 120 ticks.
-
-**Scope:** Soccar, all 6 hitboxes, 1v1 / 2v2 / 3v3, random kickoffs, goals, and arbitrary state setting. Not included:
-extra modes (Hoops/Dropshot/Snowday/Heatseeker) and match timer/overtime logic.
-
-## Requirements
-
-- NVIDIA GPU, Turing (RTX 20) or newer, including Ada (RTX 40) and Blackwell (RTX 50, B200).
-  CUDA Toolkit 12.x; Blackwell (`sm_120`) needs CUDA ≥ 12.8
-- Windows: Visual Studio 2022 with the C++ workload, CMake ≥ 3.24, Ninja. Linux: gcc/clang, CMake ≥ 3.24
-- Python 3.10+ with PyTorch (CUDA build)
-- **Rocket League collision meshes** (not included, they are game data): dump them from your own copy of the game with
-  [RLArenaCollisionDumper](https://github.com/ZealanL/RLArenaCollisionDumper) (`collision_meshes/soccar/mesh_*.cmf`).
-
-## Build
-
-```powershell
-.\build.ps1                    # Windows: builds for the local GPU (auto-detects newest CUDA 12.x)
-.\build.ps1 -Fmad              # enable hardware FMA contraction (~5-10% faster)
-.\build.ps1 -Arch "89;120"     # specific architectures (e.g. RTX 40 + RTX 50)
-.\build.ps1 -Arch all          # Turing, Ampere, Ada, Hopper, and Blackwell
-```
-```bash
-./build.sh                                                   # Linux: local GPU
-./build.sh -DBSIM_FMAD=ON                                    # with FMA contraction
-./build.sh -DCMAKE_CUDA_ARCHITECTURES="75;86;89;90;100;120"  # all architectures
-```
-
-The library ends up in `bathysphere/lib/`. Use the repository from its folder (`pip install -e .` is not set up yet).
+- **Fast:** 17 million arena ticks per second in 1v1 on an RTX 4060, about 140,000 times real time.
+  On an RTX 5060 Ti it runs 1.9x to 3.4x as fast as RocketGPU.
+- **Trains quickly:** about 870,000 to 900,000 agent steps per second end to end on the RTX 4060, updates included.
+- **Accurate:** the physics follow the real game where it is documented, including 4-wheel flip resets and all six hitboxes.
+- **Hackable:** observations, actions and rewards are plain PyTorch on batched tensors. Swap any of them.
 
 ## Quick start
 
+You need an NVIDIA GPU (RTX 20 series or newer), Python 3.10+, a CUDA build of [PyTorch](https://pytorch.org), the
+CUDA Toolkit 12.x (12.8+ for RTX 50) and CMake 3.24+. On Windows also Visual Studio 2022 (C++ workload) and Ninja, on
+Linux gcc or clang.
+
+**1. Get the arena collision meshes.** They are game data and not included. Dump them from your own copy of the game with
+[RLArenaCollisionDumper](https://github.com/ZealanL/RLArenaCollisionDumper); you need `collision_meshes/soccar/mesh_*.cmf`.
+
+**2. Build and install**
+
+```powershell
+# Windows
+git clone https://github.com/NotFabii/Bathysphere
+cd Bathysphere
+.\build.ps1 -Fmad
+pip install -e .
+```
 ```bash
-python examples/train.py --meshes path/to/collision_meshes --sims 4096 --modes 1,2,3
+# Linux
+git clone https://github.com/NotFabii/Bathysphere
+cd Bathysphere
+./build.sh -DBSIM_FMAD=ON
+pip install -e .
 ```
 
-This trains one network by self-play across 1v1, 2v2, and 3v3. With the default reward a fresh agent starts chasing and
-hitting the ball within roughly 10–20M steps.
+**3. Train an agent** by self-play in 1v1, 2v2 and 3v3 at once
 
-## Using the simulator directly
+```bash
+python examples/train.py --meshes path/to/collision_meshes --sims 4096 --modes 1,2,3 --batch 393216 --minibatch 32768
+```
+
+**4. Watch it**
+
+```bash
+pip install pillow
+python examples/render.py --meshes path/to/collision_meshes --ckpt runs/default/ckpt_100.pt --out wall.gif
+```
+
+<details>
+<summary>More build options</summary>
+
+`-Fmad` / `-DBSIM_FMAD=ON` allows fused multiply-add. It is faster, but results are then no longer bit-identical between
+builds. By default the library is built only for the GPU in your machine.
+
+```powershell
+.\build.ps1 -Arch "89;120"     # RTX 40 + RTX 50
+.\build.ps1 -Arch all          # Turing to Blackwell
+```
+```bash
+./build.sh -DCMAKE_CUDA_ARCHITECTURES="75;86;89;90;100;120"
+```
+
+The library is written to `bathysphere/lib/`.
+</details>
+
+## Use the simulator on its own
 
 ```python
 import torch
@@ -82,72 +81,153 @@ from bathysphere import Sim
 
 sim = Sim("path/to/collision_meshes", n_sims=4096, n_cars=2, tick_skip=8, body="octane")
 state = sim.reset()                                  # random kickoffs
+
 controls = torch.zeros(4096, 2, 8, device="cuda")    # throttle steer pitch yaw roll jump boost handbrake
 controls[..., 0] = 1
 goal = sim.step(controls)                            # [n_sims]: 0 none, 1 blue scored, 2 orange scored
-state = sim.export()                                 # views into one GPU tensor, Unreal units
-state.ball_pos, state.car_pos, state.car_forward, state.boost, state.touched, state.pads  # ...
 
-sim.set_body("dominus")                              # switch preset: octane/dominus/plank/breakout/hybrid/merc
-sim.reset(mask=state.ball_pos[:, 2] > 1000)          # new kickoff for selected matches
+state = sim.export()                                 # views into one GPU tensor, in Unreal units
+state.ball_pos, state.car_pos, state.boost, state.touched, state.pads
 
 custom = sim.state.clone()
-custom[:, 2] = 500.0                                 # set ball z = 500 uu
-sim.set_state(custom)                                # write arbitrary states on GPU (optional mask=...)
+custom[:, 2] = 500.0                                 # ball height
+sim.set_state(custom)                                # write any state, optionally with mask=...
 ```
 
-A sim with a goal starts its next kickoff inside the same step. Cars `[0, n_cars/2)` are blue.
+A match with a goal starts its next kickoff inside the same step. Cars `[0, n_cars/2)` are blue. Hitboxes: `octane`,
+`dominus`, `plank`, `breakout`, `hybrid`, `merc`.
 
-## The learner
+## Bring your own agent
 
-`bathysphere/env.py` and `bathysphere/ppo.py` provide a fast, sync-free GPU baseline that you can extend or replace:
+`Env` turns the simulator into a self-play environment. Pass your own parts to replace the defaults:
 
-| Part | Baseline |
+```python
+from bathysphere import Env, PPO, PPOConfig
+
+def my_reward(state, goal):                          # returns [n_sims, n_cars]
+    return state.touched
+
+env = Env("path/to/collision_meshes", n_sims=4096, team_size=2, reward_fn=my_reward)
+ppo = PPO([env], PPOConfig(batch_size=131_072, minibatch_size=32_768))
+info = ppo.train_iteration()
+```
+
+| Part | Default |
 |---|---|
-| Observation | `DefaultObs`: vectorized GPU builder (ball, previous action, pads, self, teammates, opponents; mirrored for orange; zero-padded to 3v3) |
-| Actions | `LookupTableAction`: standard 90-entry discrete action table |
-| Reward | `DefaultReward`: vectorized goal, touch, velocity toward ball, ball velocity toward opponent goal |
-| Network | separate MLPs for policy and critic, 3 × 256 |
-| PPO | zero per-step CPU syncs, pre-allocated GPU rollout buffers, fused CUDA Adam, BF16 AMP (`use_amp=True`), GAE, return normalisation |
+| `obs_builder` | `DefaultObs`: ball, previous action, pads, self, teammates, opponents; mirrored for orange, padded to 3v3 |
+| `action_parser` | `LookupTableAction`: the common 90-entry discrete action table |
+| `reward_fn` | `DefaultReward`: goal, touch, speed toward the ball, ball speed toward the goal |
+| Learner | PPO with separate 3 x 256 MLPs for policy and critic, GAE, return normalisation, BF16 autocast |
 
-Pass your own `obs_builder`, `action_parser`, `reward_fn`, or `body` to `Env`. They receive the `State` views and work
-on batched GPU tensors.
+The defaults are a plain baseline to build on, not a tuned bot.
 
-## Architecture & performance
+## Performance
 
-Bathysphere uses a **3-stage split CUDA engine captured into a single CUDA Graph per step** with a **bit-packed
-L2-resident SoA state layout** (for 16,384 arenas: `7.6 MB` 1v1, `13.1 MB` 2v2, `18.6 MB` 3v3):
+Measure your own GPU with `python tools/benchmark.py --meshes path/to/collision_meshes`.
 
-1. `kCarPreTickT<NC>`: 1 thread per **car** (coalesced across sims), hoisted dynamic wheel checks (~125 regs, ~1.1–1.4 KB stack).
-2. `kFastStepT<NC>`: 1 thread per sim, **288 B stack / 128 regs**, closed-form zero-stack floor/air ball physics + octagonal
-   mesh-free arena interior, plus warp-aggregated compaction (`__ballot_sync` + `__popc`) of contact-heavy arenas into `slowList`.
-3. `kSlowStepT<NC>`: runs **only** on compacted contact-heavy arenas with 100% full warps (eliminating fast/slow warp divergence).
-4. `kExportT<NC>`: direct zero-stack (`0 B`) SoA export using 2-word pad bitmasks.
+**Simulator** (random controls, `tick_skip = 8`, FMA on). One arena tick is one 120 Hz physics tick of a whole match.
 
-### Simulator throughput (dynamic 90-action controls, `tick_skip = 8`, `-DBSIM_FMAD=ON`)
-
-| Mode (arenas) | RTX 4060 (24 SMs, `sm_89`) | RTX 5060 Ti (36 SMs, `sm_120`) | RocketGPU CUDA on same RTX 5060 Ti | Speedup (5060 Ti) |
+| Mode | Arenas | Arena ticks/s | Agent steps/s | x real time |
 |---|---:|---:|---:|---:|
-| `8,192` 1v1 | 13.67M ticks/s | **16.39M ticks/s** | 8.56M ticks/s | **1.91×** |
-| `8,192` 2v2 | 8.36M ticks/s | **10.54M ticks/s** | 4.44M ticks/s | **2.37×** |
-| `8,192` 3v3 | 5.91M ticks/s | **8.04M ticks/s** | 2.86M ticks/s | **2.81×** |
-| `16,384` 1v1 | 18.50M ticks/s | **23.64M ticks/s** | 6.91M ticks/s | **3.42×** |
-| `16,384` 2v2 | 10.24M ticks/s | **13.70M ticks/s** | 4.11M ticks/s | **3.34×** |
-| `16,384` 3v3 | 6.67M ticks/s | **9.39M ticks/s** | 0.41M ticks/s *(8 GB VRAM spill)* | **23.15×** |
-| `16,384` 55/27/18 mix | 7.40M arena-ticks/s | **8.95M arena-ticks/s** | 4.32M (`bench_cpp --fused`) | **2.07×** |
+| 1v1 | 8,192 | 12.94M | 3.23M | 107,831 |
+| 2v2 | 8,192 | 7.82M | 3.91M | 65,155 |
+| 3v3 | 8,192 | 5.40M | 4.05M | 44,996 |
+| 1v1 | 16,384 | 16.94M | 4.23M | 141,147 |
+| 2v2 | 16,384 | 9.34M | 4.67M | 77,812 |
+| 3v3 | 16,384 | 6.34M | 4.76M | 52,853 |
 
-### End-to-end GPU PPO training (`RTX 4060 8 GB`, 3 × 256 actor + critic, 3 epochs, BF16 AMP, `tick_skip = 8`)
+**Compared with [RocketGPU](https://github.com/thecosmicskye/RocketGPU)** (CUDA), both on the same RTX 5060 Ti:
 
-| Mode | Total throughput | Rollout (`collect`) | PPO update |
+| Mode, arenas | Bathysphere | RocketGPU | Speedup |
 |---|---:|---:|---:|
-| 1v1 (`N = 8,192`, 16,384 agents) | **564k agent-SPS** | 43.4 ms | 189.2 ms |
-| 2v2 (`N = 4,096`, 16,384 agents) | **591k agent-SPS** | 42.0 ms | 180.2 ms |
-| 3v3 (`N = 4,096`, 24,576 agents) | **625k agent-SPS** | 56.6 ms | 258.3 ms |
+| 1v1, 8,192 | 16.39M ticks/s | 8.56M ticks/s | **1.9x** |
+| 2v2, 8,192 | 10.54M ticks/s | 4.44M ticks/s | **2.4x** |
+| 3v3, 8,192 | 8.04M ticks/s | 2.86M ticks/s | **2.8x** |
+| 1v1, 16,384 | 23.64M ticks/s | 6.91M ticks/s | **3.4x** |
+| 2v2, 16,384 | 13.70M ticks/s | 4.11M ticks/s | **3.3x** |
 
-Rollout (120 Hz physics + state export + obs + reward + policy inference) takes **< 20%** of each training iteration.
+At 16,384 arenas in 3v3, RocketGPU spilled over the card's 8 GB, so that case is left out.
+
+**Training end to end** (RTX 4060, baseline learner, 8 steps per agent and iteration, 3 epochs, minibatch 32,768):
+
+| Mode | Agents | Training agent steps/s | Rollout | PPO update |
+|---|---:|---:|---:|---:|
+| 1v1 | 16,384 | 904k | 55.0 ms | 90.0 ms |
+| 2v2 | 16,384 | 877k | 58.3 ms | 91.2 ms |
+| 3v3 | 16,380 | 867k | 62.2 ms | 88.9 ms |
+
+The minibatch size matters: with 16,384 the same card reaches about 520k.
+
+## Accuracy
+
+Bathysphere started as a CUDA port of [RocketSim](https://github.com/ZealanL/RocketSim) v2.2.1. Since then it has adopted
+real-game mechanics and constants documented in RocketGPU:
+
+- wheel contacts with the ball and other cars, so flip resets work
+- wheel physics on the current tick, without RocketSim's one-tick delay
+- real suspension travel, ball mass and radius, bump and extra-impulse curves, boost values, pad positions and jump torque
+- all six hitboxes with their own wheels, inertia and steering curves
+
+Difference to RocketGPU after 120 ticks (1 second), in Unreal units. A car is about 118 uu long:
+
+| Scenario | Ball | Car |
+|---|---:|---:|
+| Ball bounces in a corner | 0.215 | 0.031 |
+| Drive and boost | 0.000 | 0.162 |
+| Powerslide | 0.000 | 0.783 |
+| Front flip | 0.000 | 1.355 |
+| Car hits ball | 1.755 | 0.339 |
+| Flip reset on the ball (40 ticks) | 0.022 | 4.840 |
+| Car bumps car | 0.000 | 7.476 |
+| Demolition | 0.000 | 1.469 |
+
+Ground contact and flip resets happened on the same tick in every scenario. The reference here is another simulator, not
+a recording of the game itself.
+
+`tools/parity` compares the physics core tick by tick with RocketSim. Because of the changes above, differences to
+RocketSim are expected there. The RocketGPU comparison is not part of the repository yet.
+
+**Not included:** Hoops, Dropshot, Snow Day, Heatseeker, match clock and overtime.
+
+## Used for training at scale
+
+Bathysphere is the training simulator of a private competitive agent that plays 1v1, 2v2 and 3v3 with one network. The run
+started from random weights on another simulator, moved to Bathysphere at 98 billion agent steps and did the following
+274 billion here, on one rented GPU at a time (RTX 5090, later H200).
+
+![Share of goals against Necto and Nexto over 372 billion agent steps](docs/media/learning_curve.svg)
+
+| Goals scored, 331B to 372B steps | 1v1 | 2v2 | 3v3 |
+|---|---:|---:|---:|
+| against Necto | 91% | 83% | 66% |
+| against Nexto | 36% | 50% | 43% |
+
+These matches were played in RocketSim, so the skills carry over to a simulator the agent did not train on. After
+a mode first passed 95% against Necto it was no longer evaluated, which is why that curve ends early. The agent, its
+rewards and its training setup are not part of this repository.
+
+## How it works
+
+Each step is one captured CUDA graph over a bit-packed structure-of-arrays state, small enough to
+stay largely in the L2 cache (16,384 arenas: 7.6 MB in 1v1, 18.6 MB in 3v3).
+
+1. **Per car:** wheel raycasts and controls, one thread per car.
+2. **Fast path:** one thread per match. Ball flight and the flat parts of the arena are solved in closed form, without
+   touching a mesh. Matches with difficult contacts are collected in a compact list.
+3. **Slow path:** full collision handling, only for the matches on that list. Warps stay full.
+
+A separate kernel then exports the state straight into a PyTorch tensor. The learner has preallocated rollout buffers and
+reads statistics back to the CPU only a few times per iteration, never per step.
+
+```
+bathysphere/   Python package: simulator binding, environment, PPO
+sim/           CUDA physics core and C interface
+examples/      train.py, render.py
+tools/         benchmark.py, parity harness against RocketSim
+```
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Parts of `sim/core` reproduce RocketSim / RocketGPU
-real-game physics behaviour (MIT) and contain altered ports of Bullet routines (zlib). Their notices are in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and remain in effect for those parts.
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Parts of `sim/core` reproduce RocketSim and RocketGPU
+behaviour (MIT) and contain altered ports of Bullet routines (zlib); see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Not affiliated with Psyonix or Epic Games.
