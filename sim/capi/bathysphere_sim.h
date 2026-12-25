@@ -46,6 +46,17 @@ BSIM_API int bsim_reset(void* env, const uint8_t* mask, void* stream);
 // Runs tick_skip ticks with fixed controls [n_sims][n_cars][8]. goal[i] is set to 0 (no goal), 1 (blue scored) or
 // 2 (orange scored); a sim with a goal is reset to a new kickoff inside the step.
 BSIM_API int bsim_step(void* env, const float* controls, int32_t* goal, void* stream);
+// Like bsim_step, but made for training: also ends episodes on time limits and keeps the last state of an episode.
+//   done[i]        0 = running, 1 = goal (terminal), 2 = time limit (truncated)
+//   final_out      state at the end of the step, before any reset [n_sims][state_width]
+//   state_out      state after matches with done != 0 got a new random kickoff; equal to final_out for the others
+//   max_ticks      episode length limit, no_touch_ticks: limit without a ball touch (physics ticks, 0 = off)
+// A match that scores stands still for the rest of the step. Resets and written states restart both limits.
+BSIM_API int bsim_transition(void* env, const float* controls, int32_t* goal, uint8_t* done, float* final_out,
+                             float* state_out, int max_ticks, int no_touch_ticks, void* stream);
+// Flight of the ball without cars, from the ball in state_in [n_sims][state_width]. Writes pos(3) vel(3) angvel(3) after
+// 0, 1, ..., n_steps steps of tick_skip ticks to out [n_sims][n_steps + 1][9]. Stops at a goal. Does not change the sims.
+BSIM_API int bsim_predict_ball(void* env, const float* state_in, float* out, int n_steps, int tick_skip, void* stream);
 // Writes the state of all sims to out [n_sims][state_width].
 BSIM_API int bsim_export(void* env, float* out, void* stream);
 // Sets the car body preset (0..5, default Octane=0) for all cars in env.

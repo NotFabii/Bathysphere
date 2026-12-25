@@ -10,6 +10,7 @@ import math
 import torch
 
 from .sim import PAD_POSITIONS, Sim, State
+from .starts import Starts
 
 BACK_WALL_Y = 5120.0
 GOAL_HEIGHT = 642.775
@@ -175,23 +176,27 @@ class DefaultReward:
         return self._sign_cache[key]
 
     def __call__(self, s: State, goal: torch.Tensor) -> torch.Tensor:
-        """Returns [N, C] with zero temporary stack/zeros_like allocations."""
-        N, C = s.boost.shape
+        """Returns [N, C]."""
+        return sum_terms(self.terms(s, goal))
+
+    def terms(self, s: State, goal: torch.Tensor) -> dict[str, torch.Tensor]:
+        """The weighted parts of the reward, each [N, C]."""
+        C = s.boost.shape[1]
         sign = self._sign(C, s.boost.device)[None, :]  # [1, C]: +1 blue, -1 orange
 
         # Goal reward: +w_goal for scoring team, -w_goal for conceded
         goal_diff = (goal == 1).to(torch.float32) - (goal == 2).to(torch.float32)  # [N]: +1 blue, -1 orange
-        r = (self.w_goal * goal_diff[:, None]) * sign
+        out = {"goal": (self.w_goal * goal_diff[:, None]) * sign}
         if self.w_touch:
-            r = r + self.w_touch * s.touched
+            out["touch"] = self.w_touch * s.touched
 
         if self.w_vel_to_ball or self.w_face_ball:
             to_ball = s.ball_pos[:, None, :] - s.car_pos
             inv_dist = torch.rsqrt((to_ball * to_ball).sum(dim=-1).clamp_min(1.0))  # [N, C]
             if self.w_vel_to_ball:
-                r = r + (self.w_vel_to_ball / CAR_MAX_SPEED) * ((s.car_vel * to_ball).sum(dim=-1) * inv_dist)
+                out["vel_to_ball"] = (self.w_vel_to_ball / CAR_MAX_SPEED) * ((s.car_vel * to_ball).sum(dim=-1) * inv_dist)
             if self.w_face_ball:
-                r = r + self.w_face_ball * ((s.car_forward * to_ball).sum(dim=-1) * inv_dist)
+                out["face_ball"] = self.w_face_ball * ((s.car_forward * to_ball).sum(dim=-1) * inv_dist)
 
         if self.w_ball_to_goal:
             bp = s.ball_pos
@@ -201,64 +206,124 @@ class DefaultReward:
             dz = (GOAL_HEIGHT * 0.5) - bp[:, 2:3]                 # [N, 1]
             inv_gn = torch.rsqrt((dx * dx + dy * dy + dz * dz).clamp_min(1.0))
             dot_bg = bv[:, 0:1] * dx + bv[:, 1:2] * dy + bv[:, 2:3] * dz
-            r = r + (self.w_ball_to_goal / BALL_MAX_SPEED) * (dot_bg * inv_gn)
-        return r
+            out["ball_to_goal"] = (self.w_ball_to_goal / BALL_MAX_SPEED) * (dot_bg * inv_gn)
+        return out
+
+
+def sum_terms(terms: dict[str, torch.Tensor]) -> torch.Tensor:
+    total = None
+    for x in terms.values():
+        total = x if total is None else total + x
+    return total
 
 
 # ------------------------------------------------------------------------------------------------ environment
 class Env:
     """Self-play: every car is an agent. Agent a = sim * n_cars + car.
 
-    An episode ends with a goal (terminal) or after `timeout_seconds` without a goal (truncated).
-    Runs completely asynchronously on the GPU with zero host synchronizations per step.
+    An episode ends with a goal (terminal), after `timeout_seconds`, or after `no_touch_seconds` without a ball touch
+    (both truncated; no_touch_seconds=0 turns that off). Rewards see the state in which the step ended, observations the
+    state to act on next. Runs completely asynchronously on the GPU with zero host synchronizations per step.
+
+    A reward function returns [n_sims, n_cars], or a dict of named parts of that shape: the reward is their sum and the
+    learner reports each part. starts: situations other than kickoffs to begin with, see Starts.
     """
+
+    MAX_TERMS = 32
 
     def __init__(self, mesh_dir: str, n_sims: int, team_size: int = 1, tick_skip: int = 8, seed: int = 0,
                  timeout_seconds: float = 300.0, obs_builder=None, action_parser=None, reward_fn=None,
-                 device="cuda", body: int | str = "octane"):
+                 device="cuda", body: int | str = "octane", no_touch_seconds: float = 0.0,
+                 starts: Starts | None = None):
         self.sim = Sim(mesh_dir, n_sims, 2 * team_size, tick_skip, seed, device, body=body)
-        self.device = torch.device(device)
+        self.device = self.sim.device
         self.n_sims, self.n_cars = n_sims, 2 * team_size
         self.n_agents = n_sims * self.n_cars
-        self.actions = action_parser or LookupTableAction(device)
-        self.obs_builder = obs_builder or DefaultObs(device=device)
+        self.actions = action_parser or LookupTableAction(self.device)
+        self.obs_builder = obs_builder or DefaultObs(device=self.device)
         self.reward_fn = reward_fn or DefaultReward()
-        self.max_steps = int(timeout_seconds * 120 / tick_skip)
-        self.steps = torch.zeros(n_sims, dtype=torch.int32, device=self.device)
+        self.max_ticks = int(timeout_seconds * 120)
+        self.no_touch_ticks = int(no_touch_seconds * 120)
         self.prev_action = torch.zeros(n_sims, self.n_cars, 8, device=self.device)
-        self._steps_since_reset = 0
+        self.elapsed = 0                    # physics ticks since reset()
+        # Per part of the reward: sum and sum of absolute values over all agents, since the learner last set it to zero
+        self.term_names: tuple[str, ...] = ()
+        self.term_sums = torch.zeros(2, self.MAX_TERMS, dtype=torch.float64, device=self.device)
+        self.starts = starts
+        self.start_states = starts.build(self.n_cars, self.device) if starts and starts.share > 0 else None
 
     @property
     def obs_size(self) -> int:
         return self.obs_builder.size()
 
+    @property
+    def can_truncate(self) -> bool:
+        """False as long as no match can have reached a time limit yet (known without asking the GPU)."""
+        return self._can_truncate(self.elapsed)
+
+    def _can_truncate(self, elapsed: int) -> bool:
+        limits = [t for t in (self.max_ticks, self.no_touch_ticks) if t > 0]
+        return bool(limits) and elapsed >= min(limits)
+
+    def record_key(self):
+        """For the learner: None if step() must run as Python code every time. Otherwise step() may be recorded as a CUDA
+        graph, and the result contains everything a recording depends on.
+
+        Own observation, action and reward classes take part if they set `recordable = True`. That promises that they
+        only compute with tensors: no .item(), no random numbers from Python, no counters. Numbers stored directly in the
+        object may change; a new recording is made then.
+        """
+        parts = (self.obs_builder, self.actions, self.reward_fn)
+        if not all(type(p) in (DefaultObs, LookupTableAction, DefaultReward) or getattr(p, "recordable", False) for p in parts):
+            return None
+        numbers = tuple((k, v) for p in parts for k, v in getattr(p, "__dict__", {}).items() if isinstance(v, (bool, int, float)))
+        can_truncate = self._can_truncate(self.elapsed + self.sim.tick_skip)       # after the step
+        return numbers, self.max_ticks, self.no_touch_ticks, self.sim.body_id, can_truncate, id(self.start_states)
+
+    def _place_starts(self, begins: torch.Tensor):
+        """Replaces the kickoff by a start situation in a random share of the matches where `begins` is True."""
+        mask = begins & (torch.rand(self.n_sims, device=self.device) < self.starts.share)
+        pick = torch.randint(len(self.start_states), (self.n_sims,), device=self.device)
+        self.sim.set_state(self.start_states.index_select(0, pick), mask)
+
+    def _reward(self, goal: torch.Tensor) -> torch.Tensor:
+        fn = self.reward_fn.terms if type(self.reward_fn) is DefaultReward else self.reward_fn
+        r = fn(self.sim.final_view(), goal)
+        if not isinstance(r, dict):
+            self.term_names = ()
+            return r
+        if not 0 < len(r) <= self.MAX_TERMS:
+            raise ValueError(f"a reward needs 1 to {self.MAX_TERMS} parts, got {len(r)}")
+        self.term_names = tuple(r)
+        parts = torch.stack(tuple(r.values()))                                  # [K, N, C]
+        self.term_sums[0, :len(r)] += parts.sum((1, 2), dtype=torch.float64)
+        self.term_sums[1, :len(r)] += parts.abs().sum((1, 2), dtype=torch.float64)
+        return sum_terms(r)
+
     def reset(self) -> torch.Tensor:
         s = self.sim.reset()
-        self.steps.zero_()
+        if self.start_states is not None:
+            self._place_starts(torch.ones(self.n_sims, dtype=torch.bool, device=self.device))
         self.prev_action.zero_()
-        self._steps_since_reset = 0
+        self.elapsed = 0
         return self.obs_builder(s, self.prev_action)
 
     def step(self, action_idx: torch.Tensor):
         """action_idx: [n_agents] long. Returns obs [A, obs], reward [A], terminal [A], truncated [A], goal [N]."""
         ctl = self.actions(action_idx).view(self.n_sims, self.n_cars, 8)
-        goal = self.sim.step(ctl)
-        s = self.sim.export()
-        reward = self.reward_fn(s, goal)
-        self.prev_action.copy_(ctl)
-        self.steps.add_(1)
-        self._steps_since_reset += 1
-        terminal = goal > 0
-        truncated = (self.steps >= self.max_steps) & ~terminal
-        # Never call truncated.any() (which forces a GPU->CPU sync every step!):
-        # before max_steps no sim can truncate; afterwards launch masked reset unconditionally (~3 us when empty).
-        if self._steps_since_reset >= self.max_steps:
-            s = self.sim.reset(truncated)
-        done = terminal | truncated
-        # Use masked_fill_ instead of boolean indexing (self.steps[done]=0 calls aten::nonzero and syncs GPU!)
-        self.steps.masked_fill_(done, 0)
-        self.prev_action.masked_fill_(done[:, None, None], 0.0)
-        obs = self.obs_builder(s, self.prev_action)
-        term_a = terminal[:, None].expand(self.n_sims, self.n_cars).reshape(-1)
-        trunc_a = truncated[:, None].expand(self.n_sims, self.n_cars).reshape(-1)
+        goal, done = self.sim.transition(ctl, self.max_ticks, self.no_touch_ticks)
+        self.elapsed += self.sim.tick_skip
+        reward = self._reward(goal)
+        # masked_fill_ instead of boolean indexing, which would make the CPU wait for the GPU.
+        self.prev_action.copy_(ctl).masked_fill_((done > 0)[:, None, None], 0.0)
+        if self.start_states is not None:
+            self._place_starts(done > 0)
+        obs = self.obs_builder(self.sim.view(), self.prev_action)
+        term_a = (done == 1)[:, None].expand(self.n_sims, self.n_cars).reshape(-1)
+        trunc_a = (done == 2)[:, None].expand(self.n_sims, self.n_cars).reshape(-1)
         return obs, reward.reshape(-1), term_a, trunc_a, goal
+
+    def final_obs(self, sims: torch.Tensor) -> torch.Tensor:
+        """Observations [K * n_cars, obs] of the matches `sims` [K] at the end of the last step, before any reset."""
+        s = State.from_tensor(self.sim.final_state.index_select(0, sims), self.n_cars)
+        return self.obs_builder(s, self.sim.controls.index_select(0, sims))

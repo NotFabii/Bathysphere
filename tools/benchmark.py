@@ -2,6 +2,7 @@
 
     python tools/benchmark.py --meshes path/to/collision_meshes            # simulator + PPO, 1v1 / 2v2 / 3v3
     python tools/benchmark.py --meshes ... --only sim --sims 8192,16384
+    torchrun --standalone --nproc_per_node=4 tools/benchmark.py --meshes ... --only ppo      # all GPUs together
 
 Simulator: random controls from the 90-entry action table, new ones every step. One arena tick = one 120 Hz physics
 tick of one whole match. PPO: complete training iterations (rollout + update) with the baseline learner.
@@ -16,7 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 import torch  # noqa: E402
 
-from bathysphere import Env, LookupTableAction, PPO, PPOConfig, Sim  # noqa: E402
+from bathysphere import Env, LookupTableAction, PPO, PPOConfig, Sim, init_distributed  # noqa: E402
 
 
 def bench_sim(meshes: str, n_sims: int, team: int, tick_skip: int, seconds: float) -> float:
@@ -41,16 +42,16 @@ def bench_sim(meshes: str, n_sims: int, team: int, tick_skip: int, seconds: floa
     return rate
 
 
-def bench_ppo(meshes: str, n_agents: int, team: int, minibatch: int, iterations: int) -> tuple:
+def bench_ppo(meshes: str, n_agents: int, team: int, minibatch: int, iterations: int, dist) -> tuple:
     """(agent steps per second, rollout ms, update ms)"""
-    env = Env(meshes, n_agents // (2 * team), team_size=team)
-    ppo = PPO([env], PPOConfig(batch_size=8 * env.n_agents, minibatch_size=minibatch))
+    env = Env(meshes, n_agents // (2 * team), team_size=team, seed=dist.rank)
+    ppo = PPO([env], PPOConfig(batch_size=8 * env.n_agents, minibatch_size=minibatch), dist=dist)
     for _ in range(3):
         ppo.train_iteration()
     infos = [ppo.train_iteration() for _ in range(iterations)]
     collect = sum(i["collect_s"] for i in infos)
     update = sum(i["update_s"] for i in infos)
-    steps = iterations * ppo.horizon * env.n_agents
+    steps = iterations * ppo.agent_steps * dist.world_size
     env.sim.close()
     return steps / (collect + update), 1000 * collect / iterations, 1000 * update / iterations
 
@@ -62,13 +63,18 @@ def main():
     ap.add_argument("--sims", default="8192,16384", help="matches per simulator measurement")
     ap.add_argument("--modes", default="1,2,3")
     ap.add_argument("--agents", type=int, default=16384, help="agents in the PPO measurement")
-    ap.add_argument("--minibatch", type=int, default=32768, help="PPO minibatch; small ones are much slower")
+    ap.add_argument("--minibatch", type=int, default=32768, help="PPO minibatch per GPU")
     ap.add_argument("--tick-skip", type=int, default=8)
     ap.add_argument("--seconds", type=float, default=3.0, help="length of one simulator measurement")
     args = ap.parse_args()
     modes = [int(m) for m in args.modes.split(",")]
 
-    print(f"{torch.cuda.get_device_name()}, PyTorch {torch.__version__}\n")
+    dist = init_distributed()
+    if dist.enabled and args.only != "ppo":
+        ap.error("several GPUs are only measured with --only ppo")
+    if not dist.is_main:
+        sys.stdout = open(os.devnull, "w")
+    print(f"{dist.world_size} x {torch.cuda.get_device_name()}, PyTorch {torch.__version__}\n")
     if args.only != "ppo":
         print("| Mode | Arenas | Arena ticks/s | Agent steps/s | x real time |\n|---|---:|---:|---:|---:|")
         for n in (int(s) for s in args.sims.split(",")):
@@ -81,8 +87,9 @@ def main():
         print(f"PPO: 8 steps per agent and iteration, 3 epochs, minibatch {args.minibatch:,}\n")
         print("| Mode | Agents | Training agent steps/s | Rollout | PPO update |\n|---|---:|---:|---:|---:|")
         for m in modes:
-            sps, c, u = bench_ppo(args.meshes, args.agents, m, args.minibatch, 20)
-            print(f"| {m}v{m} | {args.agents // (2 * m) * 2 * m:,} | {sps / 1e3:.0f}k | {c:.1f} ms | {u:.1f} ms |", flush=True)
+            sps, c, u = bench_ppo(args.meshes, args.agents, m, args.minibatch, 20, dist)
+            print(f"| {m}v{m} | {args.agents // (2 * m) * 2 * m * dist.world_size:,} | {sps / 1e3:.0f}k | {c:.1f} ms | {u:.1f} ms |", flush=True)
+    dist.close()
 
 
 if __name__ == "__main__":
