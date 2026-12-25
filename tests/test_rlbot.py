@@ -11,9 +11,9 @@ import numpy as np
 import pytest
 import torch
 
-from bathysphere import Env, Starts, export_rlbot
-from bathysphere.ppo import ActorCritic
-from bathysphere.sim import PAD_POSITIONS
+from eclipse_rl import Env, Starts, export_rlbot
+from eclipse_rl.ppo import ActorCritic
+from eclipse_rl.sim import PAD_POSITIONS
 
 
 def xyz(v):
@@ -156,7 +156,7 @@ def test_bot_process_answers_rlbot(meshes, bot_folder):
                 return data
             return flat.InterfacePacket.unpack(read(int.from_bytes(read(2), "big"))).message
 
-        assert receive().agent_id == "bathysphere/my-bot"
+        assert receive().agent_id == "eclipserl/my-bot"
         send(flat.MatchConfiguration(player_configurations=[player]))
         send(flat.FieldInfo(boost_pads=[flat.BoostPad(vector(xyz(p))) for p in PAD_POSITIONS]))
         send(flat.ControllableTeamInfo(1, [flat.ControllableInfo(1, 7)]))

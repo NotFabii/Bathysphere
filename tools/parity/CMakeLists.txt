@@ -1,20 +1,20 @@
-# Parity harness: Bathysphere's physics core (CPU path, same code as the GPU kernel) vs. RocketSim v2.2.1, tick by tick.
+# Parity harness: EclipseRL's physics core (CPU path, same code as the GPU kernel) vs. RocketSim v2.2.1, tick by tick.
 # CPU only, no CUDA needed. RocketSim is downloaded at configure time.
 cmake_minimum_required(VERSION 3.24)
-project(bathysphere_parity LANGUAGES CXX)
+project(eclipse_parity LANGUAGES CXX)
 include(FetchContent)
 FetchContent_Declare(rocketsim GIT_REPOSITORY https://github.com/ZealanL/RocketSim.git GIT_TAG v2.2.1 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(rocketsim)
 if(MSVC)
   target_compile_options(RocketSim PRIVATE /bigobj /w)
 endif()
-set(BSIM ${CMAKE_CURRENT_SOURCE_DIR}/../../sim)
+set(ESIM ${CMAKE_CURRENT_SOURCE_DIR}/../../sim)
 
-add_executable(parity src/main.cpp src/bsim_side.cpp ${BSIM}/host/arena_host.cpp)
+add_executable(parity src/main.cpp src/esim_side.cpp ${ESIM}/host/arena_host.cpp)
 add_executable(gjk_test src/gjk_test.cpp)
 foreach(t parity gjk_test)
   set_target_properties(${t} PROPERTIES CXX_STANDARD 20)
-  target_include_directories(${t} PRIVATE src ${BSIM} ${rocketsim_SOURCE_DIR}/src)
+  target_include_directories(${t} PRIVATE src ${ESIM} ${rocketsim_SOURCE_DIR}/src)
   target_link_libraries(${t} PRIVATE RocketSim)
   if(MSVC)
     target_compile_options(${t} PRIVATE /utf-8 /fp:precise)

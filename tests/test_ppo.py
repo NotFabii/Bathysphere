@@ -2,8 +2,8 @@
 import pytest
 import torch
 
-from bathysphere import DefaultReward, Env, OpponentPool, PPO, PPOConfig
-from bathysphere.ppo import RunningStd
+from eclipse_rl import DefaultReward, Env, OpponentPool, PPO, PPOConfig
+from eclipse_rl.ppo import RunningStd
 
 
 def test_running_std_equals_all_samples_at_once():

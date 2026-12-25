@@ -7,7 +7,7 @@ import pytest
 import torch
 import torch.multiprocessing as mp
 
-from bathysphere import Env, PPO, PPOConfig, init_distributed
+from eclipse_rl import Env, PPO, PPOConfig, init_distributed
 
 T, AGENTS, OBS, ACTIONS = 8, 32, 12, 5
 

@@ -3,8 +3,8 @@ import math
 import pytest
 import torch
 
-from bathysphere import Env, OpponentPool, PPO, PPOConfig, Starts, elo, play
-from bathysphere.opponents import goals_of_first, split_teams
+from eclipse_rl import Env, OpponentPool, PPO, PPOConfig, Starts, elo, play
+from eclipse_rl.opponents import goals_of_first, split_teams
 
 
 def test_teams_and_goals():

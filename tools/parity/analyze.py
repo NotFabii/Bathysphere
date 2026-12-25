@@ -1,10 +1,10 @@
-"""(Copy of parity/analyze.py, adapted for Bathysphere) Evaluates the parity CSV against parity/tolerances.json.
+"""(Copy of parity/analyze.py, adapted for EclipseRL) Evaluates the parity CSV against parity/tolerances.json.
 
 Usage: python parity/analyze.py results/<run>.csv [--out report.md] [--detail]
 Metrics per scenario and object at horizon H (state after H ticks):
   pos/vel/ang = Euclidean error (uu, uu/s, rad/s); rot = geodesic angle between the
   rotation matrices (degrees). Events: first tick at which a flag changes relative to tick 0, and
-  first ball-contact tick; difference Bathysphere - RocketSim in ticks.
+  first ball-contact tick; difference EclipseRL - RocketSim in ticks.
 The class evaluation uses the maximum over all objects of a scenario and then median/p95/max per class.
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ def geodesic_deg(a: pd.DataFrame, b: pd.DataFrame) -> np.ndarray:
 
 
 def err(df):
-    c = df[df.sim == "bsim"].set_index(["scenario", "obj", "tick"]).sort_index()
+    c = df[df.sim == "esim"].set_index(["scenario", "obj", "tick"]).sort_index()
     r = df[df.sim == "rs"].set_index(["scenario", "obj", "tick"]).sort_index()
     out = pd.DataFrame(index=c.index)
     out["cls"] = c["cls"]
@@ -76,10 +76,10 @@ def events(c, r):
         da = np.nonzero(np.diff(cg.boost.to_numpy()) > 0.5)[0]; db = np.nonzero(np.diff(rg.boost.to_numpy()) > 0.5)[0]
         if len(da) or len(db):
             rows.append((scn, obj, "boost_pickup", int(da[0]) + 1 if len(da) else None, int(db[0]) + 1 if len(db) else None))
-    ev = pd.DataFrame(rows, columns=["scenario", "obj", "event", "bsim_tick", "rs_tick"])
-    ev["dtick"] = ev.bsim_tick - ev.rs_tick
+    ev = pd.DataFrame(rows, columns=["scenario", "obj", "event", "esim_tick", "rs_tick"])
+    ev["dtick"] = ev.esim_tick - ev.rs_tick
     tol = TOL["event_tick_tolerance"]
-    ev["ok"] = ev.apply(lambda x: (pd.notna(x.bsim_tick) and pd.notna(x.rs_tick) and abs(x.dtick) <= tol), axis=1)
+    ev["ok"] = ev.apply(lambda x: (pd.notna(x.esim_tick) and pd.notna(x.rs_tick) and abs(x.dtick) <= tol), axis=1)
     return ev
 
 
@@ -105,7 +105,7 @@ def main():
     per = pd.DataFrame(per)
 
     lines = [f"# Parity-Report `{Path(a.csv).name}`", "",
-             "Error of Bathysphere vs. RocketSim v2.2.1 after H ticks (max over objects per scenario). "
+             "Error of EclipseRL vs. RocketSim v2.2.1 after H ticks (max over objects per scenario). "
              "Gate: median **and** max of the class ≤ tolerance (tolerances.json, fixed before the run).", ""]
     lines += ["| Class | H | n | pos med/p95/max | vel med/p95/max | ang med/p95/max | rot° med/p95/max | Gate |",
               "|---|---|---|---|---|---|---|---|"]
@@ -128,11 +128,11 @@ def main():
             lines.append(f"| {cls} | {h} | {len(gh)} | " + " | ".join(cells) + f" | {verdict} |")
 
     ev = events(c, r)
-    lines += ["", "## Events (first tick of the change; Δ = Bathysphere − RS; tolerance ±%d)" % TOL["event_tick_tolerance"], "",
-              "| Scenario | Object | Event | Bathysphere | RS | Δ | ok |", "|---|---|---|---|---|---|---|"]
+    lines += ["", "## Events (first tick of the change; Δ = EclipseRL − RS; tolerance ±%d)" % TOL["event_tick_tolerance"], "",
+              "| Scenario | Object | Event | EclipseRL | RS | Δ | ok |", "|---|---|---|---|---|---|---|"]
     for x in ev.itertuples():
         fmt = lambda v: "–" if pd.isna(v) else str(int(v))
-        lines.append(f"| {x.scenario} | {x.obj} | {x.event} | {fmt(x.bsim_tick)} | {fmt(x.rs_tick)} | {fmt(x.dtick)} | {'yes' if x.ok else '**no**'} |")
+        lines.append(f"| {x.scenario} | {x.obj} | {x.event} | {fmt(x.esim_tick)} | {fmt(x.rs_tick)} | {fmt(x.dtick)} | {'yes' if x.ok else '**no**'} |")
 
     lines += ["", "## Scenarios (error at H=30 or at the last horizon)", "",
               "| Scenario | Class | pos@8 | pos@30 | vel@30 | rot°@30 | pos@max | boostΔ@max |", "|---|---|---|---|---|---|---|---|"]

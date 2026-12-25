@@ -38,14 +38,14 @@ struct ObjState {        // one object after one tick
 
 constexpr int MAX_CARS = 4;
 
-// --- Bathysphere side (bsim_side.cpp) ---
-void bsimInit(const char* meshDir);
-const std::vector<int>* bsimBvhOrder(int mesh);
-void bsimDumpBallContacts();
-void bsimDumpBroadphase(FILE* f);
-void bsimSetup(const BallInit& ball, const CarInit* cars, int nCars);
-void bsimStep(const Ctl* ctl, int nCars);
-void bsimCapture(ObjState* ballOut, ObjState* carsOut, int nCars);
+// --- EclipseRL side (esim_side.cpp) ---
+void esimInit(const char* meshDir);
+const std::vector<int>* esimBvhOrder(int mesh);
+void esimDumpBallContacts();
+void esimDumpBroadphase(FILE* f);
+void esimSetup(const BallInit& ball, const CarInit* cars, int nCars);
+void esimStep(const Ctl* ctl, int nCars);
+void esimCapture(ObjState* ballOut, ObjState* carsOut, int nCars);
 
 // --- CARL side (parity_carl/carl_side.cu, copy from parity/src with yaw fix) ---
 void carlInit(int nBlue, int nOrange);

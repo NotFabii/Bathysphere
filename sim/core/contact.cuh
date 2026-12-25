@@ -1,4 +1,4 @@
-// Bathysphere sim – sphere-vs-arena contact search with Bullet-style manifolds that persist across ticks (original code, written by Claude).
+// EclipseRL sim – sphere-vs-arena contact search with Bullet-style manifolds that persist across ticks (original code, written by Claude).
 //
 // Reproduced behaviour (Bullet 3.24 as shipped in RocketSim; Bullet: zlib, (c) Erwin Coumans; RocketSim: MIT):
 //  * One manifold per collision object (16 meshes, 4 planes) with at most 4 points (btPersistentManifold).
@@ -17,7 +17,7 @@
 #pragma once
 #include "arena.cuh"
 
-namespace bsim {
+namespace esim {
 
 constexpr int MANIFOLD_POINTS = 4;     // Bullet MANIFOLD_CACHE_SIZE
 constexpr int BALL_MANIFOLDS = 6;      // simultaneously occupied objects (meshes + planes) per ball
@@ -36,7 +36,7 @@ struct Manifold {
     MPoint p[MANIFOLD_POINTS];
 };
 
-BSIM_HD V3 nearestOnSegment(V3 p, V3 a, V3 b)
+ESIM_HD V3 nearestOnSegment(V3 p, V3 a, V3 b)
 {
     const V3 ab = b - a;
     const float l2 = dot(ab, ab);
@@ -45,10 +45,10 @@ BSIM_HD V3 nearestOnSegment(V3 p, V3 a, V3 b)
     return a + ab * t;
 }
 
-BSIM_HD float btAngle(V3 ref0, V3 ref1, V3 swing) { return atan2f(dot(swing, ref0), dot(swing, ref1)); }
+ESIM_HD float btAngle(V3 ref0, V3 ref1, V3 swing) { return atan2f(dot(swing, ref0), dot(swing, ref1)); }
 
 // btClampNormal (Bullet)
-BSIM_HD bool clampNormal(V3 edge, V3 triN, V3 n, float corrected, V3& out)
+ESIM_HD bool clampNormal(V3 edge, V3 triN, V3 n, float corrected, V3& out)
 {
     V3 ec = cross(edge, triN);
     ec = ec * (1.f / len(ec));
@@ -62,7 +62,7 @@ BSIM_HD bool clampNormal(V3 edge, V3 triN, V3 n, float corrected, V3& out)
 
 // btAdjustInternalEdgeContacts (Bullet 3.24, normalAdjustFlags = 0; closely ported). Changes n and pB;
 // pA and dist stay (as in Bullet: the point on B is re-projected along the new normal).
-BSIM_HD void adjustInternalEdge(const TriData& t, const TriEdgeInfo& info, V3 pA, float dist, V3& pB, V3& n)
+ESIM_HD void adjustInternalEdge(const TriData& t, const TriEdgeInfo& info, V3 pA, float dist, V3& pB, V3& n)
 {
     if (!(info.flags & TRI_HAS_INFO)) return;
     const float maxAng = 6.283185307179586f;
@@ -109,7 +109,7 @@ BSIM_HD void adjustInternalEdge(const TriData& t, const TriEdgeInfo& info, V3 pA
 
 // Sphere (center c, radius r, BT) vs. one triangle. Returns true + point on the triangle (after edge correction),
 // normal, distance.
-BSIM_HD bool sphereTri(V3 c, float r, float thr, const TriData& t, const TriEdgeInfo& info, V3& pOut, V3& nOut, float& depthOut)
+ESIM_HD bool sphereTri(V3 c, float r, float thr, const TriData& t, const TriEdgeInfo& info, V3& pOut, V3& nOut, float& depthOut)
 {
     const V3 p = closestOnTri(c, t.a, t.b, t.c);
     const V3 d = c - p;
@@ -128,7 +128,7 @@ BSIM_HD bool sphereTri(V3 c, float r, float thr, const TriData& t, const TriEdge
 }
 
 // btPersistentManifold::sortCachedPoints (gContactCalcArea3Points = true, KEEP_DEEPEST_POINT)
-BSIM_HD int sortCachedPoints(const Manifold& m, const MPoint& pt)
+ESIM_HD int sortCachedPoints(const Manifold& m, const MPoint& pt)
 {
     int maxPen = -1;
     float maxPenetration = pt.dist;
@@ -145,7 +145,7 @@ BSIM_HD int sortCachedPoints(const Manifold& m, const MPoint& pt)
     return idx;
 }
 
-BSIM_HD void manifoldAdd(Manifold& m, const MPoint& pt)
+ESIM_HD void manifoldAdd(Manifold& m, const MPoint& pt)
 {
     int idx = m.n;
     if (idx == MANIFOLD_POINTS) idx = sortCachedPoints(m, pt);
@@ -155,7 +155,7 @@ BSIM_HD void manifoldAdd(Manifold& m, const MPoint& pt)
 }
 
 // btPersistentManifold::refreshContactPoints (A = ball with pose pos/rot, B = static arena)
-BSIM_HD void manifoldRefresh(Manifold& m, V3 pos, const M3& rot, float thr)
+ESIM_HD void manifoldRefresh(Manifold& m, V3 pos, const M3& rot, float thr)
 {
     for (int i = m.n - 1; i >= 0; i--) {
         MPoint& q = m.p[i];
@@ -176,7 +176,7 @@ BSIM_HD void manifoldRefresh(Manifold& m, V3 pos, const M3& rot, float thr)
 }
 
 // find or create the manifold for object obj (nullptr if all slots are taken)
-BSIM_HD Manifold* manifoldFor(Manifold* ms, int obj)
+ESIM_HD Manifold* manifoldFor(Manifold* ms, int obj)
 {
     Manifold* freeSlot = nullptr;
     for (int i = 0; i < BALL_MANIFOLDS; i++) {
@@ -187,7 +187,7 @@ BSIM_HD Manifold* manifoldFor(Manifold* ms, int obj)
     return freeSlot;
 }
 
-BSIM_HD void addBallPoint(Manifold* ms, int obj, V3 pos, const M3& rot, V3 pB, V3 n, float dist)
+ESIM_HD void addBallPoint(Manifold* ms, int obj, V3 pos, const M3& rot, V3 pB, V3 n, float dist)
 {
     Manifold* m = manifoldFor(ms, obj);
     if (!m) return;   // overflow (more than BALL_MANIFOLDS objects at once) – not expected
@@ -199,7 +199,7 @@ BSIM_HD void addBallPoint(Manifold* ms, int obj, V3 pos, const M3& rot, V3 pB, V
 }
 
 // Ball–arena contact search for one tick (fresh manifolds): insert points, then refresh.
-BSIM_HD bool ballArenaContacts(const ArenaView& A, Manifold* ms, V3 c, const M3& rot, float r, float thr)
+ESIM_HD bool ballArenaContacts(const ArenaView& A, Manifold* ms, V3 c, const M3& rot, float r, float thr)
 {
     const float H = ARENA_HEIGHT * UU_TO_BT, X = ARENA_EXTENT_X * UU_TO_BT;
     const bool inSafe = inBallSafe(A, c);
@@ -235,4 +235,4 @@ BSIM_HD bool ballArenaContacts(const ArenaView& A, Manifold* ms, V3 c, const M3&
     return any;
 }
 
-} // namespace bsim
+} // namespace esim

@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 import torch  # noqa: E402
 
-from bathysphere import Env, LookupTableAction, PPO, PPOConfig, Sim, init_distributed  # noqa: E402
+from eclipse_rl import Env, LookupTableAction, PPO, PPOConfig, Sim, init_distributed  # noqa: E402
 
 
 def bench_sim(meshes: str, n_sims: int, team: int, tick_skip: int, seconds: float) -> float:

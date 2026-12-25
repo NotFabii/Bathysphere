@@ -4,4 +4,4 @@ set -e
 cd "$(dirname "$0")"
 cmake -S sim -B build -DCMAKE_BUILD_TYPE=Release "$@"
 cmake --build build -j
-echo "built: $(pwd)/bathysphere/lib"
+echo "built: $(pwd)/eclipse_rl/lib"

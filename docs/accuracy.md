@@ -11,7 +11,7 @@ cell shows the median and, after the slash, the value that 90% of the recordings
 
 After 1 second:
 
-| Scenes | Recordings | Bathysphere | v2.0.0 | RocketSim 2.2.1 |
+| Scenes | Recordings | EclipseRL | v2.0.0 | RocketSim 2.2.1 |
 |---|---:|---:|---:|---:|
 | Driving, jumps, flips, landing | 34 | 0.08 / 0.3 | 0.19 / 3.0 | 3.33 / 6.6 |
 | Car and ball | 32 | 0.29 / 1.7 | 0.33 / 42.6 | 1.13 / 41.0 |
@@ -32,7 +32,7 @@ Please keep in mind:
 
 ## What was measured
 
-Bathysphere follows the game in these points, where RocketSim, version 2.0.0 or both did something else:
+EclipseRL follows the game in these points, where RocketSim, version 2.0.0 or both did something else:
 
 - **Order of a tick:** jump, flip, air control and the sticking force use the wheel contacts of the previous tick. The wheels
   are updated after that.

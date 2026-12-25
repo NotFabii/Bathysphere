@@ -19,7 +19,7 @@ Dump them with [RLArenaCollisionDumper](https://github.com/ZealanL/RLArenaCollis
 
 ## 2. Build and install
 
-If the [releases](https://github.com/NotFabii/Bathysphere/releases) contain a wheel (`.whl`) for your system, download it and
+If the [releases](https://github.com/NotFabii/EclipseRL/releases) contain a wheel (`.whl`) for your system, download it and
 install it with `pip install <file>`. It contains the simulator for all supported GPUs, so you need neither the CUDA Toolkit nor the
 build tools. Clone the repository anyway for the examples and tools. Otherwise build it yourself:
 
@@ -28,7 +28,7 @@ build tools. Clone the repository anyway for the examples and tools. Otherwise b
 pip install -e .
 ```
 ```bash
-bash build.sh -DBSIM_FMAD=ON  # Linux
+bash build.sh -DESIM_FMAD=ON  # Linux
 pip install -e .
 ```
 
@@ -38,7 +38,7 @@ The library is built for the GPU in this machine. For other GPUs see "More build
 Check that it works:
 
 ```python
-from bathysphere import Sim
+from eclipse_rl import Sim
 
 sim = Sim("path/to/collision_meshes", n_sims=16)
 print(sim.view().ball_pos[0])      # the ball on the centre spot
@@ -75,9 +75,23 @@ look at single pictures use `--only 0,90,250 --out pictures`. A name ending in `
 
 | Message | Cause |
 |---|---|
-| `bathysphere_sim.dll not found` | The library is not built yet: run `build.ps1` or `build.sh` |
+| `eclipse_sim.dll not found` | The library is not built yet: run `build.ps1` or `build.sh` |
 | `... is from an older version` | The code was updated but not the library: build again |
 | `expected 16 meshes` | The mesh folder is incomplete, or it is not the folder above `soccar` |
 | `no kernel image is available` | The library was built for another GPU: build here, or pass `-Arch` |
 | `CUDA out of memory` | Lower `--sims` and `--batch` |
 | `Torch not compiled with CUDA enabled` | pip installed the CPU build of PyTorch: use the command from pytorch.org |
+
+## Coming from Bathysphere
+
+EclipseRL is the new name of Bathysphere. Version 2.1.0 works the same way, but names changed:
+
+| Before | Now |
+|---|---|
+| `import bathysphere` | `import eclipse_rl` |
+| Package `bathysphere-sim` | `eclipse-rl`. Remove the old one with `pip uninstall bathysphere-sim` |
+| `BATHYSPHERE_MESHES`, `BATHYSPHERE_BACKEND` | `ECLIPSE_MESHES`, `ECLIPSE_BACKEND` |
+| C interface `bsim_...`, `bathysphere_sim.dll` / `libbathysphere_sim.so` | `esim_...`, `eclipse_sim.dll` / `libeclipse_sim.so` |
+
+Checkpoints still load. Built it yourself? Delete the folder `build` and build again. The physics are closer to the real game
+now, see [Accuracy](accuracy.md), so an agent may need some training to adapt.

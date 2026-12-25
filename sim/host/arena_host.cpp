@@ -1,4 +1,4 @@
-// Bathysphere sim – arena setup (original code, written by Claude). See arena_host.h.
+// EclipseRL sim – arena setup (original code, written by Claude). See arena_host.h.
 #include "arena_host.h"
 
 #include <algorithm>
@@ -11,7 +11,7 @@
 #include <map>
 #include <tuple>
 
-namespace bsim {
+namespace esim {
 namespace {
 
 struct D3 { double x, y, z; };
@@ -490,4 +490,4 @@ void ArenaHost::printStats() const
     stats("wheel grid", wheelGrid);
 }
 
-} // namespace bsim
+} // namespace esim

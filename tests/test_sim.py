@@ -1,8 +1,8 @@
-"""Simulator and environment. Needs a GPU, the built library and BATHYSPHERE_MESHES."""
+"""Simulator and environment. Needs a GPU, the built library and ECLIPSE_MESHES."""
 import pytest
 import torch
 
-from bathysphere import Env, LookupTableAction, Sim
+from eclipse_rl import Env, LookupTableAction, Sim
 
 N = 512
 

@@ -1,4 +1,4 @@
-// Bathysphere sim – builds the arena data on the host (original code, written by Claude).
+// EclipseRL sim – builds the arena data on the host (original code, written by Claude).
 // Reads the game's collision meshes (RocketSim .cmf format), computes the edge info per mesh (as Bullet does) and builds the
 // candidate grid (see core/arena.cuh).
 #pragma once
@@ -6,7 +6,7 @@
 #include <vector>
 #include "../core/arena.cuh"
 
-namespace bsim {
+namespace esim {
 
 struct GridHost {
     std::vector<uint32_t> cellStart;
@@ -59,4 +59,4 @@ struct ArenaHost {
     void printStats() const;
 };
 
-} // namespace bsim
+} // namespace esim

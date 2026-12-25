@@ -1,4 +1,4 @@
-// Bathysphere sim – contacts of the car body with the arena and the contact solver for the car (original code, written by Claude).
+// EclipseRL sim – contacts of the car body with the arena and the contact solver for the car (original code, written by Claude).
 //
 // Reproduced behaviour (Bullet 3.24 as shipped in RocketSim; Bullet: zlib, (c) Erwin Coumans; RocketSim: MIT, (c) Zealan):
 //  * Car body = btCompoundShape with one btBoxShape (child transform = hitbox offset, no rotation).
@@ -19,10 +19,10 @@
 #if __has_include("car_gjk.cuh")
 #include "car_gjk.cuh"
 #else
-namespace bsim { BSIM_HD bool gjkBoxTri(const M3&, V3, V3, float, V3, V3, V3, float, V3&, V3&, float&) { return false; } }
+namespace esim { ESIM_HD bool gjkBoxTri(const M3&, V3, V3, float, V3, V3, V3, float, V3&, V3&, float&) { return false; } }
 #endif
 
-namespace bsim {
+namespace esim {
 
 constexpr int CAR_MANIFOLDS = 6;
 constexpr int CAR_MAX_ROWS = CAR_MANIFOLDS * MANIFOLD_POINTS;
@@ -45,10 +45,10 @@ struct CManifold {
 };
 
 // SSE dot product of the row solvers (btSimdDot3): x + (y + z)
-BSIM_HD float dotS(V3 a, V3 b) { const float x = a.x * b.x, y = a.y * b.y, z = a.z * b.z; return x + (y + z); }
+ESIM_HD float dotS(V3 a, V3 b) { const float x = a.x * b.x, y = a.y * b.y, z = a.z * b.z; return x + (y + z); }
 
 // sortCachedPoints for CPoint (same rules as contact.cuh)
-BSIM_HD int sortCachedPointsC(const CManifold& m, const CPoint& pt)
+ESIM_HD int sortCachedPointsC(const CManifold& m, const CPoint& pt)
 {
     int maxPen = -1;
     float maxPenetration = pt.dist;
@@ -73,7 +73,7 @@ struct CarWorldCtx {
     V3 worldNormal;
 };
 
-BSIM_HD CManifold* cManifoldFor(CManifold* ms, int obj, V3 org)
+ESIM_HD CManifold* cManifoldFor(CManifold* ms, int obj, V3 org)
 {
     CManifold* freeSlot = nullptr;
     for (int i = 0; i < CAR_MANIFOLDS; i++) {
@@ -85,7 +85,7 @@ BSIM_HD CManifold* cManifoldFor(CManifold* ms, int obj, V3 org)
 }
 
 // btManifoldResult::addContactPoint + RocketSim's contact callback
-BSIM_HD CPoint* carAddPoint(CarWorldCtx& x, CManifold* ms, int obj, V3 org, V3 n, V3 pB, float depth)
+ESIM_HD CPoint* carAddPoint(CarWorldCtx& x, CManifold* ms, int obj, V3 org, V3 n, V3 pB, float depth)
 {
     if (depth > x.thr) return nullptr;
     CManifold* m = cManifoldFor(ms, obj, org);
@@ -113,7 +113,7 @@ BSIM_HD CPoint* carAddPoint(CarWorldCtx& x, CManifold* ms, int obj, V3 org, V3 n
 }
 
 // btPersistentManifold::refreshContactPoints (A = car, B = static without rotation)
-BSIM_HD void cManifoldRefresh(CManifold& m, const CarWorldCtx& x)
+ESIM_HD void cManifoldRefresh(CManifold& m, const CarWorldCtx& x)
 {
     for (int i = m.n - 1; i >= 0; i--) {
         CPoint& q = m.p[i];
@@ -134,10 +134,10 @@ BSIM_HD void cManifoldRefresh(CManifold& m, const CarWorldCtx& x)
 }
 
 // btBoxShape::localGetSupportingVertex (btFsels: component >= 0 -> +h)
-BSIM_HD V3 boxSupport(V3 d, V3 h) { return v3(d.x >= 0.f ? h.x : -h.x, d.y >= 0.f ? h.y : -h.y, d.z >= 0.f ? h.z : -h.z); }
+ESIM_HD V3 boxSupport(V3 d, V3 h) { return v3(d.x >= 0.f ? h.x : -h.x, d.y >= 0.f ? h.y : -h.y, d.z >= 0.f ? h.z : -h.z); }
 
 // btConvexPlaneCollisionAlgorithm::processCollision (plane without rotation with origin org, plane constant 0)
-BSIM_HD void carPlaneContact(CarWorldCtx& x, CManifold* ms, int obj, const CarConst& K, V3 cOrig, V3 n, V3 org)
+ESIM_HD void carPlaneContact(CarWorldCtx& x, CManifold* ms, int obj, const CarConst& K, V3 cOrig, V3 n, V3 org)
 {
     const V3 dir = mul(x.rotT, -n);                    // planeInConvex.getBasis() * -planeNormal
     const V3 vtx = boxSupport(dir, K.halfExt);
@@ -153,7 +153,7 @@ BSIM_HD void carPlaneContact(CarWorldCtx& x, CManifold* ms, int obj, const CarCo
 // TestTriangleAgainstAabb2, early-out via support points (BT_DISABLE_CONVEX_CONCAVE_EARLY_OUT is not set),
 // GJK (car_gjk.cuh), addContactPoint, RocketSim's callback, btAdjustInternalEdgeContacts.
 // Split in three: carTriNear are the cheap tests, carTriGjk the expensive search, carTriAdd the rest.
-BSIM_HD bool carTriNear(const CarWorldCtx& x, const CarConst& K, V3 cOrig, const M3& Rinv, V3 aMin, V3 aMax, const TriData& t)
+ESIM_HD bool carTriNear(const CarWorldCtx& x, const CarConst& K, V3 cOrig, const M3& Rinv, V3 aMin, V3 aMax, const TriData& t)
 {
     if (fminf(fminf(t.a.x, t.b.x), t.c.x) > aMax.x) return false;
     if (fmaxf(fmaxf(t.a.x, t.b.x), t.c.x) < aMin.x) return false;
@@ -174,13 +174,13 @@ BSIM_HD bool carTriNear(const CarWorldCtx& x, const CarConst& K, V3 cOrig, const
     return true;
 }
 
-BSIM_HD bool carTriGjk(const M3& rot, V3 cOrig, const CarConst& K, const TriData& t, V3& nB, V3& pB, float& d)
+ESIM_HD bool carTriGjk(const M3& rot, V3 cOrig, const CarConst& K, const TriData& t, V3& nB, V3& pB, float& d)
 {
     const float md = K.margin + 0.f + K.contactThr;
     return gjkBoxTri(rot, cOrig, K.halfImpl, K.margin, t.a, t.b, t.c, md * md, nB, pB, d);
 }
 
-BSIM_HD void carTriAdd(CarWorldCtx& x, CManifold* ms, const TriData& t, const TriEdgeInfo& info, int mesh, V3 nB, V3 pB, float d)
+ESIM_HD void carTriAdd(CarWorldCtx& x, CManifold* ms, const TriData& t, const TriEdgeInfo& info, int mesh, V3 nB, V3 pB, float d)
 {
     CPoint* cp = carAddPoint(x, ms, mesh, zero3(), nB, pB, d);
     if (!cp) return;
@@ -197,7 +197,7 @@ struct TriSearch {
     V3 cOrig, aMin, aMax;
     M3 Rinv;
     uint32_t i, e;
-    BSIM_HD TriSearch(const ArenaView& A_, const CarWorldCtx& x_, const CarConst& K_, V3 cOrig_) : A(A_), x(x_), K(K_), cOrig(cOrig_)
+    ESIM_HD TriSearch(const ArenaView& A_, const CarWorldCtx& x_, const CarConst& K_, V3 cOrig_) : A(A_), x(x_), K(K_), cOrig(cOrig_)
     {
         const M3 aR = {v3(fabsf(x.rot.r0.x), fabsf(x.rot.r0.y), fabsf(x.rot.r0.z)), v3(fabsf(x.rot.r1.x), fabsf(x.rot.r1.y), fabsf(x.rot.r1.z)),
                        v3(fabsf(x.rot.r2.x), fabsf(x.rot.r2.y), fabsf(x.rot.r2.z))};
@@ -206,7 +206,7 @@ struct TriSearch {
         Rinv = inverse(x.rot);
         cellRange(A.carGrid, cOrig, i, e);
     }
-    BSIM_HD int next(TriData& tri)      // index of the triangle, -1 at the end
+    ESIM_HD int next(TriData& tri)      // index of the triangle, -1 at the end
     {
         while (i < e) {
             const int ti = ldro(A.carGrid.cellTris + i);
@@ -221,7 +221,7 @@ struct TriSearch {
 // Results of the GJK for the triangles of a car, computed on the spot. The GPU has a stage of its own for them (StoredTris).
 struct LocalTris {
     TriSearch search;
-    BSIM_HD int next(TriData& tri, bool& hit, V3& nB, V3& pB, float& d)
+    ESIM_HD int next(TriData& tri, bool& hit, V3& nB, V3& pB, float& d)
     {
         const int ti = search.next(tri);
         if (ti >= 0) hit = carTriGjk(search.x.rot, search.cOrig, search.K, tri, nB, pB, d);
@@ -230,7 +230,7 @@ struct LocalTris {
 };
 
 template <class Tris>
-BSIM_HD_NOINLINE void carMeshContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, Tris& tris)
+ESIM_HD_NOINLINE void carMeshContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, Tris& tris)
 {
     int curMesh = -1;
     TriData tri;
@@ -249,7 +249,7 @@ BSIM_HD_NOINLINE void carMeshContacts(const ArenaView& A, CarWorldCtx& x, CManif
 }
 
 // Can the car body touch the arena? False when it is above the floor and inside the mesh-free interior.
-BSIM_HD bool carNearArena(const ArenaView& A, V3 pos, const M3& rot, const CarConst& K)
+ESIM_HD bool carNearArena(const ArenaView& A, V3 pos, const M3& rot, const CarConst& K)
 {
     const V3 cOrig = mul(rot, K.hitboxOfs) + pos;
     if (!inBallSafe(A, cOrig)) return true;
@@ -257,7 +257,7 @@ BSIM_HD bool carNearArena(const ArenaView& A, V3 pos, const M3& rot, const CarCo
     return !((cOrig.z - floorZ) >= K.contactThr);
 }
 
-BSIM_HD V3 planeOrigin(int i)
+ESIM_HD V3 planeOrigin(int i)
 {
     const float H = ARENA_HEIGHT * UU_TO_BT, X = ARENA_EXTENT_X * UU_TO_BT;
     return i == 0 ? v3(0, 0, 0) : i == 1 ? v3(0, 0, H) : i == 2 ? v3(-X, 0, H / 2) : v3(X, 0, H / 2);
@@ -265,7 +265,7 @@ BSIM_HD V3 planeOrigin(int i)
 
 // Car–arena contact search for one tick. Returns true if any contact point exists after refresh.
 template <class Tris>
-BSIM_HD bool carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, const CarConst& K, Tris* tris, KeptSet* keep = nullptr)
+ESIM_HD bool carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, const CarConst& K, Tris* tris, KeptSet* keep = nullptr)
 {
     const V3 cOrig = mul(x.rot, K.hitboxOfs) + x.pos;
     const bool inSafe = inBallSafe(A, cOrig);
@@ -322,7 +322,7 @@ struct CarHit {
 
 // Contacts of one car in solver order. Returns their number. tris: nullptr or results of the GJK that already exist.
 template <class Tris>
-BSIM_HD int carArenaHits(const ArenaView& A, V3 pos, const M3& rot, const CarConst& K, CarHit* out, bool& worldContact, V3& worldNormal, Tris* tris, KeptSet* keep = nullptr)
+ESIM_HD int carArenaHits(const ArenaView& A, V3 pos, const M3& rot, const CarConst& K, CarHit* out, bool& worldContact, V3& worldNormal, Tris* tris, KeptSet* keep = nullptr)
 {
     CManifold ms[CAR_MANIFOLDS];
     CarWorldCtx x;
@@ -347,7 +347,7 @@ struct CRow {
 };
 
 // gResolveSingleConstraintRowLowerLimit_sse2 / Generic_sse2 (body B static: contribution 0, cfm 0)
-BSIM_HD float cRowSolve(CRow& c, bool generic, float invMass, V3& dLin, V3& dAng)
+ESIM_HD float cRowSolve(CRow& c, bool generic, float invMass, V3& dLin, V3& dAng)
 {
     const float app0 = c.applied;
     float delta = c.rhs - app0 * 0.f;
@@ -365,7 +365,7 @@ BSIM_HD float cRowSolve(CRow& c, bool generic, float invMass, V3& dLin, V3& dAng
 }
 
 // gResolveSplitPenetrationImpulse_sse2
-BSIM_HD float cRowSplit(CRow& c, float invMass, V3& push, V3& turn)
+ESIM_HD float cRowSplit(CRow& c, float invMass, V3& push, V3& turn)
 {
     if (c.rhsPen == 0.f) return 0.f;
     const float app0 = c.appliedPush;
@@ -383,7 +383,7 @@ BSIM_HD float cRowSplit(CRow& c, float invMass, V3& push, V3& turn)
 
 // One Bullet step for a car without other dynamic bodies: contact search (pose at tick start), solver,
 // write-back (writebackVelocityAndTransform), integration (predictIntegratedTransform).
-BSIM_HD void carWorldStep(const ArenaView& A, CarState& c, const CarConst& K)
+ESIM_HD void carWorldStep(const ArenaView& A, CarState& c, const CarConst& K)
 {
     if (c.isDemoed) return;
     const float dt = TICK_DT;
@@ -489,4 +489,4 @@ BSIM_HD void carWorldStep(const ArenaView& A, CarState& c, const CarConst& K)
     integrateTransformBt(c.pos, c.rot, c.vel, c.ang, dt, ANGULAR_MOTION_THRESHOLD);
 }
 
-} // namespace bsim
+} // namespace esim

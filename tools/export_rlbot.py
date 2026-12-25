@@ -11,14 +11,14 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from bathysphere import export_rlbot  # noqa: E402
+from eclipse_rl import export_rlbot  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("checkpoint")
     ap.add_argument("--out", required=True, help="folder of the bot")
-    ap.add_argument("--name", default="Bathysphere", help="name in the game")
+    ap.add_argument("--name", default="EclipseRL", help="name in the game")
     ap.add_argument("--tick-skip", type=int, default=8, help="as in training")
     ap.add_argument("--sample", action="store_true", help="draw actions by their probability, as in training")
     ap.add_argument("--python", default="python", help="python that has numpy and rlbot, used to start the bot")

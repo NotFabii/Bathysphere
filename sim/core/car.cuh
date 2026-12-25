@@ -1,4 +1,4 @@
-// Bathysphere sim – car: vehicle model, jump/flip/air control, boost, integration (phase 2).
+// EclipseRL sim – car: vehicle model, jump/flip/air control, boost, integration (phase 2).
 //
 // Origin: reproduction of the behaviour of RocketSim v2.2.1 (MIT, (c) Zealan) `Sim/Car/Car.cpp` and
 // `Sim/btVehicleRL/btVehicleRL.cpp` as well as Bullet 3.24 (zlib, (c) Erwin Coumans) `btRigidBody`, `resolveSingleBilateral`,
@@ -15,7 +15,7 @@
 #include "car_state.cuh"
 #include "spawn.cuh"
 
-namespace bsim {
+namespace esim {
 
 // ---------------- Official Rocket League car body presets (Psyonix exact values; MIT ref: RocketGPU) ----------------
 enum BodyType : int {
@@ -73,7 +73,7 @@ constexpr float BT_ERP = 0.2f;                               // btContactSolverI
 constexpr float STEER_DEG_TO_RAD = 0.01745329238474369f;
 
 // ---------------- Curves (exact real RL linear piece curves) ----------------
-BSIM_HD float curveOut(const float* xs, const float* ys, int n, float in)
+ESIM_HD float curveOut(const float* xs, const float* ys, int n, float in)
 {
     if (in <= xs[0]) return ys[0];
     for (int i = 1; i < n; i++)
@@ -85,32 +85,32 @@ BSIM_HD float curveOut(const float* xs, const float* ys, int n, float in)
         }
     return ys[n - 1];
 }
-BSIM_HD float steerAngleCurveDeg(const float* ys, float v)
+ESIM_HD float steerAngleCurveDeg(const float* ys, float v)
 {
     const float xs[6] = {0.f, 500.f, 1000.f, 1500.f, 1750.f, 3000.f};
     return curveOut(xs, ys, 6, v);
 }
-BSIM_HD float powerslideSteerCurveDeg(const float* ys, float v)
+ESIM_HD float powerslideSteerCurveDeg(const float* ys, float v)
 {
     const float xs[2] = {0.f, 2500.f};
     return curveOut(xs, ys, 2, v);
 }
-BSIM_HD float driveTorqueCurve(float v)
+ESIM_HD float driveTorqueCurve(float v)
 {
     const float xs[3] = {0, 1400, 1410}, ys[3] = {1.0f, 0.1f, 0.0f};
     return curveOut(xs, ys, 3, v);
 }
-BSIM_HD float nonStickyCurve(float v)
+ESIM_HD float nonStickyCurve(float v)
 {
     const float xs[3] = {0.f, 0.707f, 1.f}, ys[3] = {0.1f, 0.5f, 1.0f};
     return curveOut(xs, ys, 3, v);
 }
-BSIM_HD float latFrictionCurve(float v)
+ESIM_HD float latFrictionCurve(float v)
 {
     const float xs[2] = {0, 1}, ys[2] = {1.0f, 0.2f};
     return curveOut(xs, ys, 2, v);
 }
-BSIM_HD float handbrakeLongCurve(float v)
+ESIM_HD float handbrakeLongCurve(float v)
 {
     const float xs[2] = {0, 1}, ys[2] = {0.5f, 0.9f};
     return curveOut(xs, ys, 2, v);
@@ -136,7 +136,7 @@ struct CarConst {
     float boundingR;     // bounding sphere radius around car.pos (BT) for fast wheel/car-car reject
 };
 
-BSIM_HD void carConstInitBody(CarConst& k, int body)
+ESIM_HD void carConstInitBody(CarConst& k, int body)
 {
     V3 pub, ofs, fOfs, bOfs;
     float fRad, bRad, fRest, bRest;
@@ -232,24 +232,24 @@ BSIM_HD void carConstInitBody(CarConst& k, int body)
     k.spawnZ = sz;
 }
 
-BSIM_HD void carConstInit(CarConst& k) { carConstInitBody(k, BODY_OCTANE); }
+ESIM_HD void carConstInit(CarConst& k) { carConstInitBody(k, BODY_OCTANE); }
 
 // btRigidBody::updateInertiaTensor: basis.scaled(invI) * basis^T
-BSIM_HD M3 invInertiaWorld(const CarConst& k, const M3& rot) { return mm(scaledCols(rot, k.invInertiaLocal), transpose(rot)); }
+ESIM_HD M3 invInertiaWorld(const CarConst& k, const M3& rot) { return mm(scaledCols(rot, k.invInertiaLocal), transpose(rot)); }
 
 // ---------------- btRigidBody helpers (Bullet, same order as there) ----------------
-BSIM_HD int popcount4(int m) { return (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1); }
-BSIM_HD void applyCentralImpulse(CarState& c, const CarConst& k, V3 imp) { c.vel += imp * k.invMass; }
-BSIM_HD void applyImpulse(CarState& c, const CarConst& k, const M3& Iw, V3 imp, V3 rel)
+ESIM_HD int popcount4(int m) { return (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1); }
+ESIM_HD void applyCentralImpulse(CarState& c, const CarConst& k, V3 imp) { c.vel += imp * k.invMass; }
+ESIM_HD void applyImpulse(CarState& c, const CarConst& k, const M3& Iw, V3 imp, V3 rel)
 {
     c.vel += imp * k.invMass;
     c.ang += mul(Iw, cross(rel, imp));
 }
-BSIM_HD V3 velAt(const CarState& c, V3 rel) { return c.vel + cross(c.ang, rel); }
+ESIM_HD V3 velAt(const CarState& c, V3 rel) { return c.vel + cross(c.ang, rel); }
 
 // ---------------- Wheel ray against the arena ----------------
 // btTriangleRaycastCallback::processTriangle (Bullet, followed closely; flags 0: back faces count, normal flipped)
-BSIM_HD bool rayTri(V3 from, V3 to, V3 v0, V3 v1, V3 v2, float& hitFrac, V3& nOut)
+ESIM_HD bool rayTri(V3 from, V3 to, V3 v0, V3 v1, V3 v2, float& hitFrac, V3& nOut)
 {
     const V3 v10 = v1 - v0, v20 = v2 - v0;
     V3 tn = cross(v10, v20);
@@ -275,7 +275,7 @@ BSIM_HD bool rayTri(V3 from, V3 to, V3 v0, V3 v1, V3 v2, float& hitFrac, V3& nOu
     return true;
 }
 
-BSIM_HD void planeSpaceBt(V3 n, V3& p, V3& q)   // btPlaneSpace1
+ESIM_HD void planeSpaceBt(V3 n, V3& p, V3& q)   // btPlaneSpace1
 {
     if (fabsf(n.z) > 0.70710678f) {
         const float a = n.y * n.y + n.z * n.z, kk = 1.f / sqrtf(a);
@@ -290,7 +290,7 @@ BSIM_HD void planeSpaceBt(V3 n, V3& p, V3& q)   // btPlaneSpace1
 
 // Ray against a RocketSim plane (btStaticPlaneShape, constant 0, object origin org): Bullet generates two
 // triangles around the ray AABB (processAllTriangles) and tests them like mesh triangles.
-BSIM_HD bool rayPlane(V3 fromW, V3 toW, V3 n, V3 org, float& hitFrac, V3& nOut)
+ESIM_HD bool rayPlane(V3 fromW, V3 toW, V3 n, V3 org, float& hitFrac, V3& nOut)
 {
     const V3 from = fromW - org, to = toW - org;
     const V3 mn = v3(minf(from.x, to.x), minf(from.y, to.y), minf(from.z, to.z));
@@ -314,7 +314,7 @@ BSIM_HD bool rayPlane(V3 fromW, V3 toW, V3 n, V3 org, float& hitFrac, V3& nOut)
 }
 
 // Fast analytic ray against axis-aligned arena plane (exact match to btStaticPlaneShape without 2-tri overhead)
-BSIM_HD bool rayAxisPlane(float da, float db, V3 n, float& hitFrac, V3& nOut)
+ESIM_HD bool rayAxisPlane(float da, float db, V3 n, float& hitFrac, V3& nOut)
 {
     if (da * db >= 0.f) return false;
     const float f = da / (da - db);
@@ -326,7 +326,7 @@ BSIM_HD bool rayAxisPlane(float da, float db, V3 n, float& hitFrac, V3& nOut)
 
 // btCollisionWorld::rayTest + ClosestRayResultCallback against the static world (meshes via the grid, 4 planes).
 // Fast path: in the exact host-computed mesh-free interior, skip the triangle grid and test only the floor plane analytically.
-BSIM_HD bool rayWorld(const ArenaView& A, V3 from, V3 to, float& frac, V3& point, V3& normal)
+ESIM_HD bool rayWorld(const ArenaView& A, V3 from, V3 to, float& frac, V3& point, V3& normal)
 {
     const bool inSafe = inWheelSafe(A, from);
     if (inSafe) {
@@ -363,7 +363,7 @@ BSIM_HD bool rayWorld(const ArenaView& A, V3 from, V3 to, float& frac, V3& point
 }
 
 // Ray against sphere (ball) for wheel-on-ball contacts / flip resets
-BSIM_HD bool raySphere(V3 from, V3 to, V3 center, float radius, float& hitFrac, V3& nOut)
+ESIM_HD bool raySphere(V3 from, V3 to, V3 center, float radius, float& hitFrac, V3& nOut)
 {
     const V3 d = to - from;
     const V3 m = from - center;
@@ -387,7 +387,7 @@ BSIM_HD bool raySphere(V3 from, V3 to, V3 center, float radius, float& hitFrac, 
 }
 
 // Ray against OBB (other car hitbox) for wheel-on-car contacts
-BSIM_HD bool rayObb(V3 from, V3 to, V3 boxOrig, const M3& boxRot, V3 halfExt, float& hitFrac, V3& nOut)
+ESIM_HD bool rayObb(V3 from, V3 to, V3 boxOrig, const M3& boxRot, V3 halfExt, float& hitFrac, V3& nOut)
 {
     const V3 lf = mulT(boxRot, from - boxOrig);
     const V3 lt = mulT(boxRot, to - boxOrig);
@@ -430,7 +430,7 @@ struct WheelTick {
 };
 
 // btVehicleRL::updateWheelTransform + rayCast for one wheel
-BSIM_HD M3 wheelBasis(const M3& R, float steer)
+ESIM_HD M3 wheelBasis(const M3& R, float steer)
 {
     const V3 wdir = mul(R, v3(0, 0, -1)), axle = mul(R, v3(0, -1, 0));
     const V3 up = -wdir, right = axle;
@@ -450,7 +450,7 @@ struct CarPoseLite {
 };
 
 template <class OtherCarT>
-BSIM_HD void wheelRay(const ArenaView& A, const CarState& c, const CarConst& k, int i, WheelTick& w,
+ESIM_HD void wheelRay(const ArenaView& A, const CarState& c, const CarConst& k, int i, WheelTick& w,
                     float& extraPushback, const M3& Iw, const BallState* ball, const OtherCarT* cars, int nCars, int selfIdx)
 {
     const M3& R = c.rot;
@@ -574,7 +574,7 @@ BSIM_HD void wheelRay(const ArenaView& A, const CarState& c, const CarConst& k, 
 // Wheel friction, in the order of the game: the rolling part (engine, brakes) sees the velocity before the suspension
 // impulses of this tick, the sideways part the one after them. The ball counts as standing still under a wheel, and so
 // does another car, except for the suspension damping.
-BSIM_HD float wheelRolling(const CarState& c, const CarConst& k, const WheelTick& w, V3& fwdDir)
+ESIM_HD float wheelRolling(const CarState& c, const CarConst& k, const WheelTick& w, V3& fwdDir)
 {
     fwdDir = safeNormalized(cross(w.contactNormal, col1(w.basis)));
     if (c.engineForce != 0.f) return -c.engineForce / (k.mass / 3.f);
@@ -583,7 +583,7 @@ BSIM_HD float wheelRolling(const CarState& c, const CarConst& k, const WheelTick
     const float t = v > -c.brake ? v : -c.brake;
     return t < c.brake ? t : c.brake;
 }
-BSIM_HD float wheelSide(const CarState& c, const CarConst& k, const WheelTick& w)
+ESIM_HD float wheelSide(const CarState& c, const CarConst& k, const WheelTick& w)
 {
     const V3 axle = col1(w.basis);   // not projected onto the ground (matters when the car lands tilted)
     const V3 rel = w.contactPoint - c.pos;
@@ -604,7 +604,7 @@ struct DynWheelOut {
 
 // ---------------- Car::_PreTickUpdate (real Rocket League same-tick wheel drive/steer + dynamic wheel raycasts) ----------------
 template <class OtherCarT = CarState>
-BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, const CarConst& k, float /*erpDt*/,
+ESIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, const CarConst& k, float /*erpDt*/,
                         BallState* ball = nullptr, OtherCarT* cars = nullptr, int nCars = 0, int selfIdx = -1,
                         DynWheelOut* dynOut = nullptr)
 {
@@ -821,10 +821,10 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
 
     // 1. Cast wheel rays against arena, ball, and other cars
     WheelTick w[4];
-    BSIM_PMARK(14);
+    ESIM_PMARK(14);
     for (int i = 0; i < 4; i++)
         wheelRay(A, c, k, i, w[i], c.extraPushback[i], Iw, rayBall, rayCars, nCars, selfIdx);
-    BSIM_PMARK(15);
+    ESIM_PMARK(15);
 
     int nNow = 0;
     c.wheelNormal = zero3();
@@ -906,9 +906,9 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
         const float rolling = wheelRolling(c, k, w[i], dir);
         w[i].impulse = dir * rolling * c.longFriction[i];
     }
-    BSIM_PMARK(16);
+    ESIM_PMARK(16);
 
-    BSIM_PMARK(17);   // wheels/jump/flip/AutoRoll
+    ESIM_PMARK(17);   // wheels/jump/flip/AutoRoll
     // ---- updateVehicleSecond: suspension, then friction impulses ----
     float suspForce[4];
     for (int i = 0; i < 4; i++) {
@@ -968,7 +968,7 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
         }
     }
 
-    BSIM_PMARK(18);   // suspension + friction impulses
+    ESIM_PMARK(18);   // suspension + friction impulses
     // ---- _UpdateBoost ----
     {
         const bool hasBoost = c.boost > 0;
@@ -992,7 +992,7 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
 // ---------------- Bullet step for one car without contacts (phase 2a) ----------------
 // stepSimulation: applyGravity (force is added last), predictUnconstraintMotion (damping 0 -> exactly 1),
 // solver: external impulses F*invM*dt or (T * Iw)*dt; writeBack v + ext; integrateTransforms.
-BSIM_HD void carIntegrateFree(CarState& c, const CarConst& k)
+ESIM_HD void carIntegrateFree(CarState& c, const CarConst& k)
 {
     if (c.isDemoed) return;
     const float dt = TICK_DT;
@@ -1006,7 +1006,7 @@ BSIM_HD void carIntegrateFree(CarState& c, const CarConst& k)
 }
 
 // ---------------- Car::_PostTickUpdate + _FinishPhysicsTick ----------------
-BSIM_HD void carPostTick(CarState& c, const Controls& ctl)
+ESIM_HD void carPostTick(CarState& c, const Controls& ctl)
 {
     if (c.isDemoed) return;
     const float dt = TICK_DT;
@@ -1022,7 +1022,7 @@ BSIM_HD void carPostTick(CarState& c, const Controls& ctl)
     c.lastJump = ctl.jump;
 }
 
-BSIM_HD void carFinish(CarState& c)
+ESIM_HD void carFinish(CarState& c)
 {
     if (c.isDemoed) return;
     if (!isZero(c.velCache)) { c.vel += c.velCache; c.velCache = zero3(); }
@@ -1031,4 +1031,4 @@ BSIM_HD void carFinish(CarState& c)
     if (len2(c.ang) > CAR_MAX_ANG_SPEED * CAR_MAX_ANG_SPEED) c.ang = btNormalize(c.ang) * CAR_MAX_ANG_SPEED;
 }
 
-} // namespace bsim
+} // namespace esim

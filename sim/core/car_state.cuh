@@ -1,9 +1,9 @@
-// Bathysphere sim – state of one car (original code, written by Claude). Fields match the game logic of RocketSim CarState
+// EclipseRL sim – state of one car (original code, written by Claude). Fields match the game logic of RocketSim CarState
 // plus the part of Bullet/btVehicleRL that persists from tick to tick (wheel friction values, steering angle, ...).
 #pragma once
 #include "vmath.cuh"
 
-namespace bsim {
+namespace esim {
 
 struct Controls {
     float throttle, steer, pitch, yaw, roll;
@@ -60,4 +60,4 @@ struct CarInit1 {
     int onGround;
 };
 
-} // namespace bsim
+} // namespace esim

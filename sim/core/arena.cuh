@@ -1,4 +1,4 @@
-// Bathysphere sim – arena queries (original design, by Claude).
+// EclipseRL sim – arena queries (original design, by Claude).
 //
 // Structure:
 //  * four infinite planes as in RocketSim (floor z=0, ceiling z=2048, side walls x=±4096),
@@ -14,7 +14,7 @@
 #include "vmath.cuh"
 #include "consts.cuh"
 
-namespace bsim {
+namespace esim {
 
 struct TriData {      // one triangle, 12 floats = 48 B
     V3 a, b, c;       // corners (BT)
@@ -54,11 +54,11 @@ struct ArenaView {
     float wheelSafeX = 0.f, wheelSafeY = 0.f, wheelSafeDiag = 0.f, wheelSafeZMax = 0.f;
 };
 
-BSIM_HD bool inBallSafe(const ArenaView& A, V3 p) {
+ESIM_HD bool inBallSafe(const ArenaView& A, V3 p) {
     const float ax = fabsf(p.x), ay = fabsf(p.y);
     return ax < A.ballSafeX && ay < A.ballSafeY && (ax + ay) < A.ballSafeDiag && p.z < A.ballSafeZMax;
 }
-BSIM_HD bool inWheelSafe(const ArenaView& A, V3 p) {
+ESIM_HD bool inWheelSafe(const ArenaView& A, V3 p) {
     const float ax = fabsf(p.x), ay = fabsf(p.y);
     return ax < A.wheelSafeX && ay < A.wheelSafeY && (ax + ay) < A.wheelSafeDiag && p.z < A.wheelSafeZMax;
 }
@@ -67,10 +67,10 @@ BSIM_HD bool inWheelSafe(const ArenaView& A, V3 p) {
 constexpr int N_STATICS = 20;
 constexpr float BP_CELL = 370.f * UU_TO_BT * 1.f;
 constexpr int BP_NX = 31, BP_NY = 33, BP_NZ = 6, BP_CELLS = BP_NX * BP_NY * BP_NZ;
-BSIM_HD V3 bpMinPos() { return v3(-5600.f * UU_TO_BT, -6000.f * UU_TO_BT, 0.f * UU_TO_BT); }
-BSIM_HD V3 bpMaxPos() { return v3(5600.f * UU_TO_BT, 6000.f * UU_TO_BT, 2200.f * UU_TO_BT); }
+ESIM_HD V3 bpMinPos() { return v3(-5600.f * UU_TO_BT, -6000.f * UU_TO_BT, 0.f * UU_TO_BT); }
+ESIM_HD V3 bpMaxPos() { return v3(5600.f * UU_TO_BT, 6000.f * UU_TO_BT, 2200.f * UU_TO_BT); }
 // btRSBroadphase::GetCellIndices: (pos - minPos) / cellSize (btVector3 / s = * (1/s)), truncation, clamping
-BSIM_HD void bpCellIndices(V3 pos, int& i, int& j, int& k)
+ESIM_HD void bpCellIndices(V3 pos, int& i, int& j, int& k)
 {
     const float inv = 1.f / BP_CELL;
     const V3 f = (pos - bpMinPos()) * inv;
@@ -79,17 +79,17 @@ BSIM_HD void bpCellIndices(V3 pos, int& i, int& j, int& k)
     j = j < 0 ? 0 : (j > BP_NY - 1 ? BP_NY - 1 : j);
     k = k < 0 ? 0 : (k > BP_NZ - 1 ? BP_NZ - 1 : k);
 }
-BSIM_HD int bpCellIdx(V3 pos) { int i, j, k; bpCellIndices(pos, i, j, k); return i * BP_NY * BP_NZ + j * BP_NZ + k; }
+ESIM_HD int bpCellIdx(V3 pos) { int i, j, k; bpCellIndices(pos, i, j, k); return i * BP_NY * BP_NZ + j * BP_NZ + k; }
 
 #ifdef __CUDA_ARCH__
 template <class T> __device__ __forceinline__ T ldro(const T* p) { return __ldg(p); }
-BSIM_HD TriData loadTri(const TriData* t)
+ESIM_HD TriData loadTri(const TriData* t)
 {
     const float4* p = reinterpret_cast<const float4*>(t);
     const float4 q0 = __ldg(p), q1 = __ldg(p + 1), q2 = __ldg(p + 2);
     return {{q0.x, q0.y, q0.z}, {q0.w, q1.x, q1.y}, {q1.z, q1.w, q2.x}, {q2.y, q2.z, q2.w}};
 }
-BSIM_HD TriEdgeInfo loadInfo(const TriEdgeInfo* t)
+ESIM_HD TriEdgeInfo loadInfo(const TriEdgeInfo* t)
 {
     const float4 q = __ldg(reinterpret_cast<const float4*>(t));
     return {{q.x, q.y, q.z}, __float_as_uint(q.w)};
@@ -101,7 +101,7 @@ inline TriData loadTri(const TriData* t) { return *t; }
 #endif
 
 // cell range [begin,end) for point q; empty outside the grid
-BSIM_HD void cellRange(const GridView& g, V3 q, uint32_t& begin, uint32_t& end)
+ESIM_HD void cellRange(const GridView& g, V3 q, uint32_t& begin, uint32_t& end)
 {
     const int ix = (int)floorf((q.x - g.origin.x) * g.invCell);
     const int iy = (int)floorf((q.y - g.origin.y) * g.invCell);
@@ -114,7 +114,7 @@ BSIM_HD void cellRange(const GridView& g, V3 q, uint32_t& begin, uint32_t& end)
 
 // Closest point on a triangle (standard method after Ericson, "Real-Time Collision Detection" 5.1.5;
 // RocketSim's Bullet version uses the same case split in SphereTriangleDetector).
-BSIM_HD V3 closestOnTri(V3 p, V3 a, V3 b, V3 c)
+ESIM_HD V3 closestOnTri(V3 p, V3 a, V3 b, V3 c)
 {
     const V3 ab = b - a, ac = c - a, ap = p - a;
     const float d1 = dot(ab, ap), d2 = dot(ac, ap);
@@ -136,9 +136,9 @@ BSIM_HD V3 closestOnTri(V3 p, V3 a, V3 b, V3 c)
 }
 
 // Is p (projected) inside the triangle? Edge test against the normal.
-BSIM_HD bool insideTri(V3 p, V3 a, V3 b, V3 c, V3 n)
+ESIM_HD bool insideTri(V3 p, V3 a, V3 b, V3 c, V3 n)
 {
     return dot(cross(b - a, p - a), n) >= 0.f && dot(cross(c - b, p - b), n) >= 0.f && dot(cross(a - c, p - c), n) >= 0.f;
 }
 
-} // namespace bsim
+} // namespace esim

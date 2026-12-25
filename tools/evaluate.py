@@ -3,7 +3,7 @@
     python tools/evaluate.py --meshes path/to/collision_meshes runs/default              # up to 8 from a folder
     python tools/evaluate.py --meshes ... --team 2 old.pt new.pt
 
-For checkpoints trained with DefaultObs and LookupTableAction. For your own, use bathysphere.play and bathysphere.elo.
+For checkpoints trained with DefaultObs and LookupTableAction. For your own, use eclipse_rl.play and eclipse_rl.elo.
 """
 import argparse
 import glob
@@ -15,8 +15,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 import torch  # noqa: E402
 
-from bathysphere import Env, elo, play  # noqa: E402
-from bathysphere.ppo import ActorCritic  # noqa: E402
+from eclipse_rl import Env, elo, play  # noqa: E402
+from eclipse_rl.ppo import ActorCritic  # noqa: E402
 
 
 def find(paths: list[str], limit: int) -> list[str]:

@@ -17,9 +17,9 @@ import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
-from bathysphere import Env, PPOConfig  # noqa: E402
-from bathysphere.ppo import ActorCritic  # noqa: E402
-from bathysphere.sim import PAD_POSITIONS  # noqa: E402
+from eclipse_rl import Env, PPOConfig  # noqa: E402
+from eclipse_rl.ppo import ActorCritic  # noqa: E402
+from eclipse_rl.sim import PAD_POSITIONS  # noqa: E402
 
 DEV = "cuda"
 FPS, TICKS = 30, 4                                          # one frame every 4 physics ticks: real time

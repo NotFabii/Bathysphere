@@ -19,7 +19,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cuda-nvcc-12-8 cuda-cudart-dev-12-8
           echo /usr/local/cuda-12.8/bin >> "$GITHUB_PATH"
-      - run: bash build.sh -DBSIM_FMAD=ON -DCMAKE_CUDA_ARCHITECTURES="75;86;89;90;100;120"
+      - run: bash build.sh -DESIM_FMAD=ON -DCMAKE_CUDA_ARCHITECTURES="75;86;89;90;100;120"
       - run: pipx run build --wheel
       - uses: actions/upload-artifact@v4
         with: {name: wheel-linux, path: dist/*.whl, if-no-files-found: error}
@@ -48,6 +48,6 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: {path: dist, merge-multiple: true}
-      - run: gh release create "$GITHUB_REF_NAME" dist/*.whl --repo "$GITHUB_REPOSITORY" --draft --title "Bathysphere $GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.whl --repo "$GITHUB_REPOSITORY" --draft --title "EclipseRL $GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,4 +1,4 @@
-// Bathysphere sim – kickoff setup and respawn (original code, written by Claude). Modelled on: RocketSim v2.2.1
+// EclipseRL sim – kickoff setup and respawn (original code, written by Claude). Modelled on: RocketSim v2.2.1
 // Arena::ResetToRandomKickoff and Car::Respawn (MIT, (c) Zealan); locations from RLConst (taken there from the RLBot wiki).
 // Deviation [decision: Claude]: RocketSim shuffles the kickoff locations and picks respawn locations with std::default_random_engine;
 // here the caller specifies the order, and a deterministic per-car counter picks the respawn location.
@@ -6,10 +6,10 @@
 #include "car_state.cuh"
 #include "vmath.cuh"
 
-namespace bsim {
+namespace esim {
 
 // btMatrix3x3::setEulerYPR(yaw, -0, -0) as in Angle(yaw, 0, 0).ToRotMat()
-BSIM_HD M3 spawnRot(float yaw)
+ESIM_HD M3 spawnRot(float yaw)
 {
     const float X = -0.f, Y = -0.f, Z = yaw;
     const float ci = cosf(X), cj = cosf(Y), ch = cosf(Z), si = sinf(X), sj = sinf(Y), sh = sinf(Z);
@@ -17,7 +17,7 @@ BSIM_HD M3 spawnRot(float yaw)
     return {v3(cj * ch, sj * sc - cs, sj * cc + ss), v3(cj * sh, sj * ss + cc, sj * cs - sc), v3(-sj, cj * si, cj * ci)};
 }
 
-BSIM_HD void carResetState(CarState& c, V3 posUU, float yaw, float boost)
+ESIM_HD void carResetState(CarState& c, V3 posUU, float yaw, float boost)
 {
     // CarState() without the btVehicleRL wheel states (RocketSim keeps those)
     const int team = c.team;
@@ -37,7 +37,7 @@ BSIM_HD void carResetState(CarState& c, V3 posUU, float yaw, float boost)
 }
 
 // Arena::ResetToRandomKickoff (Soccar). order[5] = permutation of the 5 kickoff locations (RocketSim: std::shuffle).
-BSIM_HD void kickoffCars(CarState* cars, int nCars, const int* order)
+ESIM_HD void kickoffCars(CarState* cars, int nCars, const int* order)
 {
     const float L[5][3] = {{-2048.f, -2560.f, (float)(0.78539816339744830962 * 1)}, {2048.f, -2560.f, (float)(0.78539816339744830962 * 3)},
                            {-256.f, -3840.f, (float)(0.78539816339744830962 * 2)}, {256.f, -3840.f, (float)(0.78539816339744830962 * 2)},
@@ -57,7 +57,7 @@ BSIM_HD void kickoffCars(CarState* cars, int nCars, const int* order)
 }
 
 // Car::Respawn (Soccar respawn locations, real RL Octane spawn_z = 36.02, boost = 33.3)
-BSIM_HD void carRespawn(CarState& c, float spawnZ = 36.02f)
+ESIM_HD void carRespawn(CarState& c, float spawnZ = 36.02f)
 {
     const float L[4][2] = {{-2304.f, -4608.f}, {-2688.f, -4608.f}, {2304.f, -4608.f}, {2688.f, -4608.f}};
     unsigned s = (unsigned)c.rngState * 1664525u + 1013904223u;
@@ -70,4 +70,4 @@ BSIM_HD void carRespawn(CarState& c, float spawnZ = 36.02f)
     c.justRespawned = 1;
 }
 
-} // namespace bsim
+} // namespace esim

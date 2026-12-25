@@ -19,7 +19,7 @@ installed for another Python, pass its path with `--python`.
 The same in Python:
 
 ```python
-from bathysphere import Env, PPO, PPOConfig, export_rlbot
+from eclipse_rl import Env, PPO, PPOConfig, export_rlbot
 
 ppo = PPO([Env("path/to/collision_meshes", n_sims=64)], PPOConfig(batch_size=1024, minibatch_size=1024))
 ppo.save("ckpt.pt")
@@ -29,7 +29,7 @@ export_rlbot("ckpt.pt", "my_bot", name="My Bot")
 ## What to know
 
 - The export is for agents with `DefaultObs` and `LookupTableAction`. With your own classes, adapt `observe()` and `act()` in
-  `bathysphere/rlbot_template/agent.py`. Both have to give exactly what the agent saw in training.
+  `eclipse_rl/rlbot_template/agent.py`. Both have to give exactly what the agent saw in training.
 - The bot drives the Octane. If you trained with another `body`, put a car with that hitbox into `loadout.toml`.
 - Matches with more cars than the agent has slots for (3 per team) work: it then only sees the closest ones.
 - Only standard Soccar maps, because the boost pads have to be in the usual places.
