@@ -10,16 +10,23 @@ struct Controls {
     int jump, boost, handbrake;
 };
 
+// Contact points between a car and the arena that the game keeps for the next tick
+struct KeptPoint { V3 locA, locB, n; int obj; };
+constexpr int KEPT_POINTS = 12;
+struct KeptSet { int n; KeptPoint p[KEPT_POINTS]; };
+
 struct CarState {
+    V3 vel0, ang0;             // velocities at the start of the tick
     V3 pos, vel, ang;          // BT, BT/s, rad/s (pos = rigid-body origin as in RocketSim)
     M3 rot;                    // Bullet basis (rows); columns forward/right/up
     V3 velCache;               // bump impulses, added at the end of the tick
     V3 flipRelTorque;
     V3 worldContactNormal;
+    V3 wheelNormal;            // sum of the arena normals under the wheels, 0 = no wheel on the arena
     float boost;               // 0..100
-    float jumpTime, flipTime, airTime, airTimeSinceJump;
+    float jumpTime, flipTime, airTimeSinceJump;
     float handbrakeVal;
-    float boostingTime, timeSinceBoosted;
+    float boostingTime;
     float supersonicTime;
     float autoFlipTimer, autoFlipTorqueScale;
     float bumpCooldown;

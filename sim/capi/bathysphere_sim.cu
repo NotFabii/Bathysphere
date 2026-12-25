@@ -92,6 +92,7 @@ __device__ __forceinline__ uint32_t packCarFlags(const CarState& k) {
     f |= (uint32_t)(k.justRespawned != 0)   << 13;
     f |= ((uint32_t)(k.wheelContacts & 0xF))        << 14;
     f |= ((uint32_t)((k.bumpOther + 1) & 0xF))      << 18;
+    f |= (uint32_t)(k.autoFlipTorqueScale > 0.f)    << 22;
     return f;
 }
 
@@ -112,6 +113,7 @@ __device__ __forceinline__ void unpackCarFlags(CarState& k, uint32_t f) {
     k.justRespawned   = (f >> 13) & 1u;
     k.wheelContacts   = (int)((f >> 14) & 0xFu);
     k.bumpOther       = (int)((f >> 18) & 0xFu) - 1;
+    k.autoFlipTorqueScale = ((f >> 22) & 1u) ? 1.f : -1.f;
 }
 
 __device__ __forceinline__ void ldCar(CarState& k, const uint32_t* __restrict__ g, int c, int i, int n) {
@@ -128,14 +130,12 @@ __device__ __forceinline__ void ldCar(CarState& k, const uint32_t* __restrict__ 
     k.boost               = ldF(g, b + 23, i, n);
     k.jumpTime            = ldF(g, b + 24, i, n);
     k.flipTime            = ldF(g, b + 25, i, n);
-    k.airTime             = ldF(g, b + 26, i, n);
+    k.wheelNormal         = v3(ldF(g, b + 26, i, n), ldF(g, b + 30, i, n), ldF(g, b + 33, i, n));
     k.airTimeSinceJump    = ldF(g, b + 27, i, n);
     k.handbrakeVal        = ldF(g, b + 28, i, n);
     k.boostingTime        = ldF(g, b + 29, i, n);
-    k.timeSinceBoosted    = ldF(g, b + 30, i, n);
     k.supersonicTime      = ldF(g, b + 31, i, n);
     k.autoFlipTimer       = ldF(g, b + 32, i, n);
-    k.autoFlipTorqueScale = ldF(g, b + 33, i, n);
     k.bumpCooldown        = ldF(g, b + 34, i, n);
     k.demoRespawnTimer    = ldF(g, b + 35, i, n);
     unpackCarFlags(k, ldU(g, b + 36, i, n));
@@ -162,14 +162,14 @@ __device__ __forceinline__ void stCar(const CarState& k, uint32_t* __restrict__ 
     stF(g, b + 23, i, n, k.boost);
     stF(g, b + 24, i, n, k.jumpTime);
     stF(g, b + 25, i, n, k.flipTime);
-    stF(g, b + 26, i, n, k.airTime);
+    stF(g, b + 26, i, n, k.wheelNormal.x);
     stF(g, b + 27, i, n, k.airTimeSinceJump);
     stF(g, b + 28, i, n, k.handbrakeVal);
     stF(g, b + 29, i, n, k.boostingTime);
-    stF(g, b + 30, i, n, k.timeSinceBoosted);
+    stF(g, b + 30, i, n, k.wheelNormal.y);
     stF(g, b + 31, i, n, k.supersonicTime);
     stF(g, b + 32, i, n, k.autoFlipTimer);
-    stF(g, b + 33, i, n, k.autoFlipTorqueScale);
+    stF(g, b + 33, i, n, k.wheelNormal.z);
     stF(g, b + 34, i, n, k.bumpCooldown);
     stF(g, b + 35, i, n, k.demoRespawnTimer);
     stU(g, b + 36, i, n, packCarFlags(k));
@@ -229,6 +229,7 @@ __device__ __forceinline__ void stFT(float* __restrict__ ft, int c, int i, int n
     ft[base + (size_t)0 * n] = f.x; ft[base + (size_t)1 * n] = f.y; ft[base + (size_t)2 * n] = f.z;
     ft[base + (size_t)3 * n] = t.x; ft[base + (size_t)4 * n] = t.y; ft[base + (size_t)5 * n] = t.z;
 }
+__device__ __forceinline__ V3 ldVel0(const float* __restrict__ ft, int nCars, int c, int i, int n) { return ldV3((const uint32_t*)ft, 6 * nCars + 3 * c, i, n); }
 __device__ __forceinline__ void ldFT(const float* __restrict__ ft, int c, int i, int n, V3& f, V3& t) {
     const size_t base = (size_t)(c * 6) * n + i;
     f = v3(ft[base + (size_t)0 * n], ft[base + (size_t)1 * n], ft[base + (size_t)2 * n]);
@@ -299,9 +300,7 @@ __device__ __forceinline__ Controls loadCtl(const float* __restrict__ ctl, int i
 
 struct Aux {
     int32_t* touched;       // [nSims] bit c = car c touched the ball during the current step
-    float*   ft;            // [6 * NC * nSims] totalForce & totalTorque between Stage 1 and Stage 2/3
-    float*   dynImp;        // [(1 + NC) * 6 * nSims] rare wheel-on-ball / wheel-on-car impulse accumulator
-    uint8_t* hasDynImp;     // [nSims] 1 iff any wheel hit ball or another car this tick
+    float*   ft;            // [9 * NC * nSims] totalForce, totalTorque & velocity at the start of the tick between Stage 1 and Stage 2/4
     uint8_t* respawnDue;    // [nSims] 1 if a demoed car may come back in the next tick
     int32_t* slowList;      // [nSims] compacted slow sim indices
     int32_t* slowCount;     // [3] slow sims on the current tick, cars in them that are close to the arena, triangles close to those
@@ -314,19 +313,36 @@ struct Aux {
     float*   triHits;       // [7 * triRoom] normal, point and distance
     int32_t  triRoom;
     float*   hits;          // [HIT_WORDS * NC * nSims] the contacts themselves, see StoredHits
+    // Contact points the game keeps for the next tick, only read and written by cars that touch something. A stamp is the
+    // tick << 4 | number of points, see keptCount.
+    uint32_t* keptStamp;    // [(NC + pairs) * nSims] per car (arena), then per pair of cars
+    KeptPoint* keptArena;   // [nSims * NC * KEPT_POINTS] whole points one after the other: few cars need them
+    KeptPoint* keptPair;    // [nSims * pairs * MANIFOLD_POINTS]
     int32_t* noTouchTicks;  // [nSims] physics ticks since the last ball touch (bsim_transition)
     int32_t* epTicks;       // [nSims] physics ticks since the episode started (bsim_transition)
     uint32_t* dCounter;     // [1] monotonic step counter on GPU (for graph reuse)
     uint32_t seed;
 };
 
+template <int NC> constexpr int PAIRS_T() { return NC * (NC - 1) / 2; }
+__device__ __forceinline__ uint32_t keptStampOf(int tick, int count) { return (uint32_t)tick << 4 | (uint32_t)count; }
+__device__ __forceinline__ int keptCount(uint32_t stamp, int tick) { return stamp >> 4 == ((uint32_t)(tick - 1) & 0x0FFFFFFFu) ? (int)(stamp & 15u) : 0; }
+
+template <int NC>
+__device__ __forceinline__ void forgetContacts(const Aux& aux, int i, int nSims)
+{
+    for (int k = 0; k < NC + PAIRS_T<NC>(); k++) aux.keptStamp[(size_t)k * nSims + i] = 0;
+}
+
 // Contacts between car bodies and the arena, found by kCarArenaT for the match at position `at` of slowList.
 constexpr int MAX_TRIS = 250;          // per car; with more, or without room in the lists, the car does everything itself
 constexpr int TRIS_IN_PLACE = -1;
 constexpr int HIT_W = 8, HIT_WORDS = 3 + CAR_MAX_ROWS * HIT_W;
+template <int NC>
 struct StoredHits {
     const Aux& aux;
     size_t at, nSims, stride;
+    int i, tick;
     int n[MAX_CARS_SIM];
     __device__ __forceinline__ float word(int c, int w) const { return aux.hits[(size_t)w * stride + c * nSims + at]; }
     __device__ __forceinline__ V3 vec(int c, int w) const { return v3(word(c, w), word(c, w + 1), word(c, w + 2)); }
@@ -345,36 +361,16 @@ struct StoredHits {
         const int w = 3 + j * HIT_W;
         return {vec(c, w + 1), vec(c, w + 4), word(c, w + 7), __float_as_int(word(c, w))};
     }
-};
-
-template <int NC>
-__device__ __forceinline__ void applyAndClearDynImp(const Aux& aux, int i, int nSims, BallState& ball, CarState* cars) {
-    if (!aux.hasDynImp[i]) return;
-    const size_t stride = (size_t)nSims;
-    // target 0 = ball
+    __device__ __forceinline__ KeptPoint* pairPoints(int pair) const { return aux.keptPair + ((size_t)i * PAIRS_T<NC>() + pair) * MANIFOLD_POINTS; }
+    __device__ __forceinline__ int pairCount(int pair) const { return keptCount(aux.keptStamp[(size_t)(NC + pair) * nSims + i], tick); }
+    __device__ __forceinline__ KeptPoint pairPoint(int pair, int j) const { return pairPoints(pair)[j]; }
+    __device__ __forceinline__ void keepPair(int pair, const CPoint* pt, int count)
     {
-        const size_t b = (size_t)i;
-        const float vx = aux.dynImp[b + 0 * stride], vy = aux.dynImp[b + 1 * stride], vz = aux.dynImp[b + 2 * stride];
-        const float wx = aux.dynImp[b + 3 * stride], wy = aux.dynImp[b + 4 * stride], wz = aux.dynImp[b + 5 * stride];
-        if (vx != 0.f || vy != 0.f || vz != 0.f || wx != 0.f || wy != 0.f || wz != 0.f) {
-            ball.vel += v3(vx, vy, vz);
-            ball.ang += v3(wx, wy, wz);
-            ball.sleeping = 0;
-            for (int k = 0; k < 6; k++) aux.dynImp[b + (size_t)k * stride] = 0.f;
-        }
+        aux.keptStamp[(size_t)(NC + pair) * nSims + i] = keptStampOf(tick, count);
+        KeptPoint* p = pairPoints(pair);
+        for (int j = 0; j < count; j++) p[j] = {pt[j].locA, pt[j].locB, pt[j].n, 0};
     }
-    for (int c = 0; c < NC; c++) {
-        const size_t b = (size_t)((1 + c) * 6) * stride + i;
-        const float vx = aux.dynImp[b + 0 * stride], vy = aux.dynImp[b + 1 * stride], vz = aux.dynImp[b + 2 * stride];
-        const float wx = aux.dynImp[b + 3 * stride], wy = aux.dynImp[b + 4 * stride], wz = aux.dynImp[b + 5 * stride];
-        if (vx != 0.f || vy != 0.f || vz != 0.f || wx != 0.f || wy != 0.f || wz != 0.f) {
-            cars[c].vel += v3(vx, vy, vz);
-            cars[c].ang += v3(wx, wy, wz);
-            for (int k = 0; k < 6; k++) aux.dynImp[b + (size_t)k * stride] = 0.f;
-        }
-    }
-    aux.hasDynImp[i] = 0;
-}
+};
 
 // ---------------------------------------------------------------- Stage 1: controls, wheels and forces of every car
 // Wheels can stand on another car or push the ball, so close cars influence each other in this stage. To get the same result
@@ -473,22 +469,19 @@ __device__ __forceinline__ void preTickCar(const ArenaView& A, uint32_t* __restr
     DynWheelOut dynOut;
     carPreTick<CarPoseLite>(A, car, ctl, K, TICK_DT, pBall, pCars, NC, c, &dynOut);
 
-    if (dynOut.count > 0) {
-        aux.hasDynImp[i] = 1;
-        const size_t stride = (size_t)nSims;
-        for (int d = 0; d < dynOut.count; d++) {
-            const size_t b = (size_t)(dynOut.imp[d].target * 6) * stride + i;
-            atomicAdd(&aux.dynImp[b + 0 * stride], dynOut.imp[d].dVel.x);
-            atomicAdd(&aux.dynImp[b + 1 * stride], dynOut.imp[d].dVel.y);
-            atomicAdd(&aux.dynImp[b + 2 * stride], dynOut.imp[d].dVel.z);
-            atomicAdd(&aux.dynImp[b + 3 * stride], dynOut.imp[d].dAng.x);
-            atomicAdd(&aux.dynImp[b + 4 * stride], dynOut.imp[d].dAng.y);
-            atomicAdd(&aux.dynImp[b + 5 * stride], dynOut.imp[d].dAng.z);
-        }
+    // Wheels push the ball or the car they stand on right away: the cars of this group that follow see the new speed, as in
+    // the game. Everything that is close enough to be pushed belongs to the group, so no other thread touches it.
+    for (int d = 0; d < dynOut.count; d++) {
+        const DynWheelImp& p = dynOut.imp[d];
+        const int w = p.target ? CAR_W0 + (p.target - 1) * CAR_WN + 3 : 3;       // velocity, followed by the spin
+        stV3(g, w, i, nSims, ldV3(g, w, i, nSims) + p.dVel);
+        stV3(g, w + 3, i, nSims, ldV3(g, w + 3, i, nSims) + p.dAng);
+        if (!p.target) stI(g, 9, i, nSims, 0);      // wakes the ball up
     }
 
     stCar(car, g, c, i, nSims);
     stFT(aux.ft, c, i, nSims, car.totalForce, car.totalTorque);
+    if (pBall || pCars) stV3((uint32_t*)aux.ft, 6 * NC + 3 * c, i, nSims, car.vel0);     // only hits need it
 }
 
 
@@ -526,8 +519,8 @@ __device__ __forceinline__ bool needsContacts(const ArenaView& A, const uint32_t
     BallState ball;
     bool needFull = false;
     ldBall(ball, g, i, nSims);
-    // Check if ball is outside safe octagonal interior (needs arena meshes/walls/goals) or has dynamic wheel impulse
-    needFull = !inBallSafe(A, ball.pos) || (aux.hasDynImp[i] != 0);
+    // Check if ball is outside safe octagonal interior (needs arena meshes/walls/goals)
+    needFull = !inBallSafe(A, ball.pos);
 
     const float cbR = K.boundingR + BALL_R_BT + 0.12f;
     const float cbR2 = cbR * cbR;
@@ -781,8 +774,16 @@ kCarArenaT(ArenaView A, const uint32_t* __restrict__ g, int nSims, Aux aux, int 
     StoredTris tris{A, aux, nTris, nTris > 0 ? aux.triFirst[slot] : 0};
     CarHit hit[CAR_MAX_ROWS];
     bool touches; V3 normal;
-    const int n = carArenaHits(A, car.pos, car.rot, cBodies[bodyId], hit, touches, normal, nTris == TRIS_IN_PLACE ? nullptr : &tris);
+    const int c = slot / nSims, tick = ldI(g, TICK_W_T<NC>(), car.i, nSims);
+    KeptSet keep;
+    uint32_t& stamp = aux.keptStamp[(size_t)c * nSims + car.i];
+    KeptPoint* const kept = aux.keptArena + ((size_t)car.i * NC + c) * KEPT_POINTS;
+    keep.n = keptCount(stamp, tick);
+    for (int j = 0; j < keep.n; j++) keep.p[j] = kept[j];
+    const int n = carArenaHits(A, car.pos, car.rot, cBodies[bodyId], hit, touches, normal, nTris == TRIS_IN_PLACE ? nullptr : &tris, &keep);
     if (!touches && n == 0) return;
+    stamp = keptStampOf(tick, keep.n);
+    for (int j = 0; j < keep.n; j++) kept[j] = keep.p[j];
     const size_t stride = (size_t)nSims * NC;
     float* p = aux.hits + slot;
     auto put = [&](V3 v) { p[0] = v.x; p[stride] = v.y; p[2 * stride] = v.z; p += 3 * stride; };
@@ -810,15 +811,14 @@ __device__ __forceinline__ void stepContacts(const ArenaView& A, uint32_t* __res
     for (int c = 0; c < NC; c++) {
         ldCar(cars[c], g, c, i, nSims);
         ldFT(aux.ft, c, i, nSims, cars[c].totalForce, cars[c].totalTorque);
+        cars[c].vel0 = ldVel0(aux.ft, NC, c, i, nSims);
     }
     ldPadsT<NC>(pads, g, i, nSims);
     int tick = ldI(g, TICK_W_T<NC>(), i, nSims);
 
-    applyAndClearDynImp<NC>(aux, i, nSims, ball, cars);
-
     PadTick pt;
     padsPreTick(pads, pt);
-    StoredHits hits{aux, (size_t)at, (size_t)nSims, (size_t)nSims * NC, {}};
+    StoredHits<NC> hits{aux, (size_t)at, (size_t)nSims, (size_t)nSims * NC, i, tick, {}};
     physicsStepFullT<NC>(A, ball, cars, NC, K, tick, hits);
 
     int bits = aux.touched[i];
@@ -843,6 +843,7 @@ __device__ __forceinline__ void stepContacts(const ArenaView& A, uint32_t* __res
         if constexpr (!FREEZE_ON_GOAL) {
             const unsigned key = hmix(aux.seed, (unsigned)i, (*aux.dCounter) * 31u + (unsigned)subTick);
             kickoffKeepBroadphaseT<NC>(ball, cars, pads, tick, key, K.spawnZ);
+            forgetContacts<NC>(aux, i, nSims);
         }
     }
 
@@ -896,7 +897,7 @@ __global__ void kResetT(uint32_t* __restrict__ g, int nSims, const uint8_t* __re
     stPadsT<NC>(pads, g, i, nSims);
     stI(g, TICK_W_T<NC>(), i, nSims, tick);
     aux.touched[i] = 0;
-    aux.hasDynImp[i] = 0;
+    forgetContacts<NC>(aux, i, nSims);
     aux.respawnDue[i] = 1;
     aux.noTouchTicks[i] = 0;
     aux.epTicks[i] = 0;
@@ -1004,7 +1005,7 @@ kFinishTransitionT(uint32_t* g, int nSims, int tickSkip, int maxTicks, int noTou
     stPadsT<NC>(pads, g, i, nSims);
     stI(g, TICK_W_T<NC>(), i, nSims, tick);
     aux.touched[i] = 0;
-    aux.hasDynImp[i] = 0;
+    forgetContacts<NC>(aux, i, nSims);
     aux.respawnDue[i] = 1;
     aux.noTouchTicks[i] = 0;
     aux.epTicks[i] = 0;
@@ -1067,6 +1068,7 @@ __global__ void kSetStateT(uint32_t* __restrict__ g, int nSims, const float* __r
         k.rot = fromCols(fwd, rgt, up2);
         k.boost = s[15];
         k.onGround = s[16] > 0.5f ? 1 : 0;
+        if (k.onGround) { k.wheelContacts = 15; k.wheelNormal = up2; }
         const bool hasFlip = s[17] > 0.5f;
         if (!k.onGround && !hasFlip) k.hasFlipped = 1;
         k.isDemoed = s[18] > 0.5f ? 1 : 0;
@@ -1087,7 +1089,7 @@ __global__ void kSetStateT(uint32_t* __restrict__ g, int nSims, const float* __r
     stPadsT<NC>(pads, g, i, nSims);
     stI(g, TICK_W_T<NC>(), i, nSims, 0);
     aux.touched[i] = 0;
-    aux.hasDynImp[i] = 0;
+    forgetContacts<NC>(aux, i, nSims);
     aux.respawnDue[i] = 1;
     aux.noTouchTicks[i] = 0;
     aux.epTicks[i] = 0;
@@ -1224,9 +1226,7 @@ BSIM_API void* bsim_create(void* arena, int nSims, int nCars, int tickSkip, uint
     const int totalW = (nCars == 2) ? TOTAL_W_T<2>() : ((nCars == 4) ? TOTAL_W_T<4>() : TOTAL_W_T<6>());
     CKR(cudaMalloc(&e->state, (size_t)totalW * 4 * nSims), nullptr);
     CKR(cudaMalloc(&e->aux.touched, sizeof(int32_t) * nSims), nullptr);
-    CKR(cudaMalloc(&e->aux.ft, (size_t)6 * nCars * nSims * sizeof(float)), nullptr);
-    CKR(cudaMalloc(&e->aux.dynImp, (size_t)6 * (1 + nCars) * nSims * sizeof(float)), nullptr);
-    CKR(cudaMalloc(&e->aux.hasDynImp, (size_t)nSims), nullptr);
+    CKR(cudaMalloc(&e->aux.ft, (size_t)9 * nCars * nSims * sizeof(float)), nullptr);
     CKR(cudaMalloc(&e->aux.respawnDue, (size_t)nSims), nullptr);
     CKR(cudaMalloc(&e->aux.slowList, sizeof(int32_t) * nSims), nullptr);
     CKR(cudaMalloc(&e->aux.slowCount, 3 * sizeof(int32_t)), nullptr);
@@ -1239,11 +1239,13 @@ BSIM_API void* bsim_create(void* arena, int nSims, int nCars, int tickSkip, uint
     CKR(cudaMalloc(&e->aux.nearList, sizeof(int32_t) * nCars * nSims), nullptr);
     CKR(cudaMalloc(&e->aux.hitCount, sizeof(uint32_t) * nCars * nSims), nullptr);
     CKR(cudaMalloc(&e->aux.hits, (size_t)HIT_WORDS * nCars * nSims * sizeof(float)), nullptr);
+    const int pairs = nCars * (nCars - 1) / 2;
+    CKR(cudaMalloc(&e->aux.keptStamp, sizeof(uint32_t) * (nCars + pairs) * nSims), nullptr);
+    CKR(cudaMalloc(&e->aux.keptArena, sizeof(KeptPoint) * nCars * KEPT_POINTS * nSims), nullptr);
+    CKR(cudaMalloc(&e->aux.keptPair, sizeof(KeptPoint) * pairs * MANIFOLD_POINTS * nSims), nullptr);
     CKR(cudaMalloc(&e->aux.noTouchTicks, sizeof(int32_t) * nSims), nullptr);
     CKR(cudaMalloc(&e->aux.epTicks, sizeof(int32_t) * nSims), nullptr);
     CKR(cudaMalloc(&e->aux.dCounter, sizeof(uint32_t)), nullptr);
-    CKR(cudaMemset(e->aux.dynImp, 0, (size_t)6 * (1 + nCars) * nSims * sizeof(float)), nullptr);
-    CKR(cudaMemset(e->aux.hasDynImp, 0, (size_t)nSims), nullptr);
     CKR(cudaMemset(e->aux.slowCount, 0, 3 * sizeof(int32_t)), nullptr);
     CKR(cudaMemset(e->aux.dCounter, 0, sizeof(uint32_t)), nullptr);
     e->aux.seed = seed;
@@ -1263,8 +1265,6 @@ BSIM_API void bsim_free(void* env)
     cudaFree(e->state);
     cudaFree(e->aux.touched);
     cudaFree(e->aux.ft);
-    cudaFree(e->aux.dynImp);
-    cudaFree(e->aux.hasDynImp);
     cudaFree(e->aux.respawnDue);
     cudaFree(e->aux.slowList);
     cudaFree(e->aux.slowCount);
@@ -1276,6 +1276,9 @@ BSIM_API void bsim_free(void* env)
     cudaFree(e->aux.triSlot);
     cudaFree(e->aux.tris);
     cudaFree(e->aux.triHits);
+    cudaFree(e->aux.keptStamp);
+    cudaFree(e->aux.keptArena);
+    cudaFree(e->aux.keptPair);
     cudaFree(e->aux.noTouchTicks);
     cudaFree(e->aux.epTicks);
     cudaFree(e->aux.dCounter);

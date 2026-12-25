@@ -5,8 +5,8 @@
 //  * Box vs. plane: btConvexPlaneCollisionAlgorithm::processCollision, one point per tick (perturbation iterations
 //    do not kick in, m_minimumPointsPerturbationThreshold = 0). Support point = box corner including margin.
 //  * Box vs. mesh triangle: btConvexConcaveCollisionAlgorithm -> GJK per triangle (car_gjk.cuh).
-//  * One manifold per (car, static object), at most 4 points (sortCachedPoints), fresh every tick
-//    (btRSBroadphase recreates all pairs), followed by refreshContactPoints.
+//  * One manifold per (car, static object), at most 4 points (sortCachedPoints). The game keeps the points for the next
+//    tick (KeptSet), followed by refreshContactPoints. RocketSim starts from nothing every tick.
 //  * RocketSim Arena::_BtCallback_OnCarWorldCollision: friction 0.3, restitution 0.3, worldContact = last normal.
 //    RocketSim calls btAdjustInternalEdgeContacts for all contacts (only meshes have edge info).
 //  * Solver: btSequentialImpulseConstraintSolver with SOLVER_SIMD (SSE2 row solver, dot product x+(y+z)),
@@ -84,7 +84,7 @@ BSIM_HD CManifold* cManifoldFor(CManifold* ms, int obj, V3 org)
     return freeSlot;
 }
 
-// btManifoldResult::addContactPoint (getCacheEntry always returns -1 in RocketSim) + RocketSim's contact callback
+// btManifoldResult::addContactPoint + RocketSim's contact callback
 BSIM_HD CPoint* carAddPoint(CarWorldCtx& x, CManifold* ms, int obj, V3 org, V3 n, V3 pB, float depth)
 {
     if (depth > x.thr) return nullptr;
@@ -95,10 +95,17 @@ BSIM_HD CPoint* carAddPoint(CarWorldCtx& x, CManifold* ms, int obj, V3 org, V3 n
     pt.locA = mul(x.rotT, pA - x.pos);
     pt.locB = pB - org;   // static objects without rotation: invXform = v - origin
     pt.pA = pA; pt.pB = pB; pt.n = n; pt.dist = depth;
-    int idx = m->n;
-    if (idx == MANIFOLD_POINTS) idx = sortCachedPointsC(*m, pt);
-    else m->n++;
-    if (idx < 0) idx = 0;
+    int idx = -1;
+    {   // btPersistentManifold::getCacheEntry
+        float best = x.thr * x.thr;
+        for (int i = 0; i < m->n; i++) { const float q = len2(m->p[i].locA - pt.locA); if (q < best) { best = q; idx = i; } }
+    }
+    if (idx < 0) {
+        idx = m->n;
+        if (idx == MANIFOLD_POINTS) idx = sortCachedPointsC(*m, pt);
+        else m->n++;
+        if (idx < 0) idx = 0;
+    }
     m->p[idx] = pt;
     x.worldContact = true;
     x.worldNormal = n;   // RocketSim: the callback sets the normal before btAdjustInternalEdgeContacts
@@ -250,9 +257,15 @@ BSIM_HD bool carNearArena(const ArenaView& A, V3 pos, const M3& rot, const CarCo
     return !((cOrig.z - floorZ) >= K.contactThr);
 }
 
+BSIM_HD V3 planeOrigin(int i)
+{
+    const float H = ARENA_HEIGHT * UU_TO_BT, X = ARENA_EXTENT_X * UU_TO_BT;
+    return i == 0 ? v3(0, 0, 0) : i == 1 ? v3(0, 0, H) : i == 2 ? v3(-X, 0, H / 2) : v3(X, 0, H / 2);
+}
+
 // Car–arena contact search for one tick. Returns true if any contact point exists after refresh.
 template <class Tris>
-BSIM_HD bool carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, const CarConst& K, Tris* tris)
+BSIM_HD bool carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, const CarConst& K, Tris* tris, KeptSet* keep = nullptr)
 {
     const V3 cOrig = mul(x.rot, K.hitboxOfs) + x.pos;
     const bool inSafe = inBallSafe(A, cOrig);
@@ -261,10 +274,21 @@ BSIM_HD bool carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms,
         const float floorZ = fabsf(x.rot.r2.x) * K.halfExt.x + fabsf(x.rot.r2.y) * K.halfExt.y + fabsf(x.rot.r2.z) * K.halfExt.z;
         if ((cOrig.z - floorZ) >= x.thr) {
             ms[0].obj = -1; ms[0].n = 0;
+            if (keep) keep->n = 0;
             return false;
         }
     }
     for (int i = 0; i < CAR_MANIFOLDS; i++) { ms[i].obj = -1; ms[i].n = 0; }
+    if (keep) {
+        for (int i = 0; i < keep->n; i++) {
+            const KeptPoint& q = keep->p[i];
+            CManifold* m = cManifoldFor(ms, q.obj, q.obj < OBJ_PLANE0 ? zero3() : planeOrigin(q.obj - OBJ_PLANE0));
+            if (!m || m->n == MANIFOLD_POINTS) continue;
+            CPoint& p = m->p[m->n++];
+            p.locA = q.locA; p.locB = q.locB; p.n = q.n;
+        }
+        for (int i = 0; i < CAR_MANIFOLDS; i++) if (ms[i].obj >= 0) cManifoldRefresh(ms[i], x);
+    }
     if (!inSafe) {
         if (tris) carMeshContacts(A, x, ms, *tris);
         else { LocalTris local{TriSearch(A, x, K, cOrig)}; carMeshContacts(A, x, ms, local); }
@@ -281,6 +305,11 @@ BSIM_HD bool carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms,
         if (ms[i].obj >= OBJ_PLANE0 && ms[i].n > 0) cManifoldRefresh(ms[i], x);
         if (ms[i].obj >= 0 && ms[i].n > 0) any = true;
     }
+    if (keep) {
+        keep->n = 0;
+        for (int i = 0; i < CAR_MANIFOLDS; i++) if (ms[i].obj >= 0)
+            for (int j = 0; j < ms[i].n && keep->n < KEPT_POINTS; j++) keep->p[keep->n++] = {ms[i].p[j].locA, ms[i].p[j].locB, ms[i].p[j].n, ms[i].obj};
+    }
     return any;
 }
 
@@ -293,14 +322,14 @@ struct CarHit {
 
 // Contacts of one car in solver order. Returns their number. tris: nullptr or results of the GJK that already exist.
 template <class Tris>
-BSIM_HD int carArenaHits(const ArenaView& A, V3 pos, const M3& rot, const CarConst& K, CarHit* out, bool& worldContact, V3& worldNormal, Tris* tris)
+BSIM_HD int carArenaHits(const ArenaView& A, V3 pos, const M3& rot, const CarConst& K, CarHit* out, bool& worldContact, V3& worldNormal, Tris* tris, KeptSet* keep = nullptr)
 {
     CManifold ms[CAR_MANIFOLDS];
     CarWorldCtx x;
     x.pos = pos; x.rot = rot; x.rotT = transpose(rot); x.thr = K.contactThr;
     x.worldContact = false; x.worldNormal = zero3();
     for (int m = 0; m < CAR_MANIFOLDS; m++) { ms[m].obj = -1; ms[m].n = 0; }
-    carArenaContacts(A, x, ms, K, tris);
+    carArenaContacts(A, x, ms, K, tris, keep);
     worldContact = x.worldContact; worldNormal = x.worldNormal;
     int n = 0;
     for (int m = 0; m < CAR_MANIFOLDS; m++) {

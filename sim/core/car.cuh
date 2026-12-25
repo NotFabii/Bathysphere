@@ -40,7 +40,7 @@ constexpr float OCT_DODGE_DEADZONE = 0.5f;   // CarConfig::dodgeDeadzone (defaul
 
 constexpr float CAR_MAX_SPEED = 2300.f, CAR_MAX_ANG_SPEED = 5.5f;
 constexpr float BOOST_MAX = 100.f, BOOST_USED_PER_SECOND = 33.3f, BOOST_MIN_TIME = 0.1f;
-constexpr float BOOST_ACCEL_GROUND = 2975.f / 3.f, BOOST_ACCEL_AIR = 3175.f / 3.f;
+constexpr float BOOST_ACCEL = 2975.f / 3.f;   // in the air the throttle adds 200 / 3
 constexpr float SUPERSONIC_START_SPEED = 2200.f, SUPERSONIC_MAINTAIN_MIN_SPEED = SUPERSONIC_START_SPEED - 100.f;
 constexpr float SUPERSONIC_MAINTAIN_MAX_TIME = 1.f;
 constexpr float POWERSLIDE_RISE_RATE = 5.f, POWERSLIDE_FALL_RATE = 2.f;
@@ -60,13 +60,12 @@ constexpr float FLIP_FORWARD_IMPULSE_MAX_SPEED_SCALE = 1.f, FLIP_SIDE_IMPULSE_MA
 constexpr float FLIP_BACKWARD_IMPULSE_MAX_SPEED_SCALE = 2.5f, FLIP_BACKWARD_IMPULSE_SCALE_X = 16.f / 15.f;
 constexpr float CAR_TORQUE_SCALE = 2 * 3.14159265358979323846 / (1 << 16) * 1000;
 constexpr float CAR_AUTOFLIP_IMPULSE = 200, CAR_AUTOFLIP_TORQUE = 50, CAR_AUTOFLIP_TIME = 0.4f;
-constexpr float CAR_AUTOFLIP_NORMZ_THRESH = 0.70710678118654752440, CAR_AUTOFLIP_ROLL_THRESH = 2.8f;
+constexpr float CAR_AUTOFLIP_NORMZ_THRESH = 0.70710678118654752440, CAR_AUTOFLIP_ROLL_THRESH = 2.8797933f;
 constexpr float CAR_AUTOROLL_FORCE = 100, CAR_AUTOROLL_TORQUE = 80;
 constexpr float AIR_TORQUE_X = 130, AIR_TORQUE_Y = 95, AIR_TORQUE_Z = 400;   // CAR_AIR_CONTROL_TORQUE
 constexpr float AIR_DAMP_X = 30, AIR_DAMP_Y = 20, AIR_DAMP_Z = 50;           // CAR_AIR_CONTROL_DAMPING
 // RLConst::BTVehicle
-constexpr float SUSPENSION_FORCE_SCALE_FRONT = 36.f - (1.f / 4.f);
-constexpr float SUSPENSION_FORCE_SCALE_BACK = 54.f + (1.f / 4.f) + (1.5f / 100.f);
+constexpr float SUSPENSION_FORCE_SCALE_SUM = 90.f;     // front + back, see carConstInitBody
 constexpr float SUSPENSION_STIFFNESS = 500.f, WHEELS_DAMPING_COMPRESSION = 25.f, WHEELS_DAMPING_RELAXATION = 40.f;
 constexpr float MAX_SUSPENSION_TRAVEL = 12.f, SUSPENSION_SUBTRACTION = 0.05f;
 constexpr float ROLLING_FRICTION_SCALE_MAGIC = 113.73963f;   // btVehicleRL.cpp
@@ -195,9 +194,7 @@ BSIM_HD void carConstInitBody(CarConst& k, int body)
     const V3 he = divc(v3(full.x * UU_TO_BT, full.y * UU_TO_BT, full.z * UU_TO_BT), 2.f);
     const float m0 = 0.04f;
     const V3 impl = he - v3(m0, m0, m0);
-    const float minDim = minf(minf(he.x, he.y), he.z);
-    const float safe = 0.1f * minDim;
-    k.margin = safe < m0 ? safe : m0;
+    k.margin = m0;   // the game does not shrink the margin of thin boxes (btBoxShape::setSafeMargin in newer Bullet)
     k.halfImpl = impl;
     k.halfExt = impl + v3(k.margin, k.margin, k.margin);
     k.hitboxOfs = v3(ofs.x * UU_TO_BT, ofs.y * UU_TO_BT, ofs.z * UU_TO_BT);
@@ -218,6 +215,9 @@ BSIM_HD void carConstInitBody(CarConst& k, int body)
     k.mass = 1.f / k.invMass;
     k.gravityForce = v3(0.f, 0.f, GRAVITY_Z * UU_TO_BT) * (1.f / k.invMass);
     k.travel = 14.5f * UU_TO_BT; // Real RL max_suspension_travel = 14.5 uu (minus 2.5 uu subtraction = 12.0 uu)
+    // The game spreads the suspension force so that the torques of the front and back wheels cancel each other. For the
+    // Octane that gives 35.74 and 54.26. Measured with all six bodies, see docs/accuracy.md.
+    const float frontShare = -bOfs.x / (fOfs.x - bOfs.x);
     for (int i = 0; i < 4; i++) {
         const bool front = i < 2, left = (i % 2) != 0;
         V3 o = front ? fOfs : bOfs;
@@ -225,7 +225,7 @@ BSIM_HD void carConstInitBody(CarConst& k, int body)
         k.wheelCS[i] = o * UU_TO_BT;
         k.restLen[i] = ((front ? fRest : bRest) - MAX_SUSPENSION_TRAVEL) * UU_TO_BT;
         k.radius[i] = (front ? fRad : bRad) * UU_TO_BT;
-        k.forceScale[i] = front ? SUSPENSION_FORCE_SCALE_FRONT : SUSPENSION_FORCE_SCALE_BACK;
+        k.forceScale[i] = SUSPENSION_FORCE_SCALE_SUM * (front ? frontShare : 1.f - frontShare);
     }
     for (int i = 0; i < 6; i++) k.steerDeg[i] = st[i];
     for (int i = 0; i < 2; i++) k.psSteerDeg[i] = ps[i];
@@ -238,6 +238,7 @@ BSIM_HD void carConstInit(CarConst& k) { carConstInitBody(k, BODY_OCTANE); }
 BSIM_HD M3 invInertiaWorld(const CarConst& k, const M3& rot) { return mm(scaledCols(rot, k.invInertiaLocal), transpose(rot)); }
 
 // ---------------- btRigidBody helpers (Bullet, same order as there) ----------------
+BSIM_HD int popcount4(int m) { return (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1); }
 BSIM_HD void applyCentralImpulse(CarState& c, const CarConst& k, V3 imp) { c.vel += imp * k.invMass; }
 BSIM_HD void applyImpulse(CarState& c, const CarConst& k, const M3& Iw, V3 imp, V3 rel)
 {
@@ -521,7 +522,7 @@ BSIM_HD void wheelRay(const ArenaView& A, const CarState& c, const CarConst& k, 
             vOther = oc.vel + cross(oc.ang, hp - oc.pos);
         }
         const V3 vAt = velAt(c, relpos) - vOther;
-        const float projVel = dot(w.contactNormal, vAt);
+        const float projVel = dot(w.contactNormal, velAt(c, relpos));   // damping: as if the other body stood still
         if (denom > 0.1f) {
             const float inv = 1.f / denom;
             w.relVel = projVel * inv;
@@ -570,64 +571,25 @@ BSIM_HD void wheelRay(const ArenaView& A, const CarState& c, const CarConst& k, 
     }
 }
 
-// Real RL wheel friction impulses (computed on current tick after _UpdateWheels)
-template <class OtherCarT>
-BSIM_HD void wheelFriction(const CarState& c, const CarConst& k, int i, WheelTick& w, const BallState* ball, const OtherCarT* cars)
+// Wheel friction, in the order of the game: the rolling part (engine, brakes) sees the velocity before the suspension
+// impulses of this tick, the sideways part the one after them. The ball counts as standing still under a wheel, and so
+// does another car, except for the suspension damping.
+BSIM_HD float wheelRolling(const CarState& c, const CarConst& k, const WheelTick& w, V3& fwdDir)
 {
-    w.impulse = zero3();
-    if (!w.inContact) return;
-    const float frictionScale = k.mass / 3.f;
-    const V3 rawAxle = col1(w.basis);
-    const V3 n = w.contactNormal;
-    const V3 fwdDir = safeNormalized(cross(n, rawAxle));
-    V3 axleDir = rawAxle;
-    const float proj = dot(axleDir, n);
-    axleDir -= n * proj;
-    axleDir = safeNormalized(axleDir);
-    V3 vOther = zero3();
-    if (w.hitBody == 0 && ball != nullptr) vOther = ball->vel + cross(ball->ang, w.contactPoint - ball->pos);
-    else if (w.hitBody >= 1 && cars != nullptr) {
-        const OtherCarT& oc = cars[w.hitBody - 1];
-        vOther = oc.vel + cross(oc.ang, w.contactPoint - oc.pos);
-    }
-    float sideImpulse = 0.f;
-    if (!(len2(axleDir) > 1.1f)) {
-        const V3 rel1 = w.contactPoint - c.pos;
-        const V3 vel = velAt(c, rel1) - vOther;
-        const V3 aJ = mulT(c.rot, cross(rel1, axleDir));
-        const V3 m0 = k.invInertiaLocal * aJ;
-        float adiag = k.invMass + dot(m0, aJ);
-        if (w.hitBody == 0 && ball != nullptr) {
-            const V3 rel2 = w.contactPoint - ball->pos;
-            const V3 bJ = cross(rel2, axleDir);
-            adiag += BALL_INV_MASS + dot(bJ * BALL_INV_I, bJ);
-        } else if (w.hitBody >= 1 && cars != nullptr) {
-            const OtherCarT& oc = cars[w.hitBody - 1];
-            const V3 rel2 = w.contactPoint - oc.pos;
-            const V3 bJ = mulT(oc.rot, cross(rel2, axleDir));
-            adiag += k.invMass + dot(k.invInertiaLocal * bJ, bJ);
-        }
-        const float jinv = 1.f / adiag;
-        const float relv = dot(axleDir, vel);
-        sideImpulse = -0.2f * relv * jinv;
-    }
-    float rolling;
-    if (c.engineForce == 0.f) {
-        if (c.brake != 0.f) {
-            const V3 rel = w.contactPoint - c.pos;
-            const V3 cv = velAt(c, rel) - vOther;
-            const float relVel = dot(cv, fwdDir);
-            const float v = -relVel * ROLLING_FRICTION_SCALE_MAGIC;
-            const float t = v > -c.brake ? v : -c.brake;
-            rolling = t < c.brake ? t : c.brake;
-        } else {
-            rolling = 0.f;
-        }
-    } else {
-        rolling = -c.engineForce / frictionScale;
-    }
-    const V3 total = (fwdDir * rolling * c.longFriction[i]) + (axleDir * sideImpulse * c.latFriction[i]);
-    w.impulse = total * frictionScale;
+    fwdDir = safeNormalized(cross(w.contactNormal, col1(w.basis)));
+    if (c.engineForce != 0.f) return -c.engineForce / (k.mass / 3.f);
+    if (c.brake == 0.f) return 0.f;
+    const float v = -dot(velAt(c, w.contactPoint - c.pos), fwdDir) * ROLLING_FRICTION_SCALE_MAGIC;
+    const float t = v > -c.brake ? v : -c.brake;
+    return t < c.brake ? t : c.brake;
+}
+BSIM_HD float wheelSide(const CarState& c, const CarConst& k, const WheelTick& w)
+{
+    const V3 axle = col1(w.basis);   // not projected onto the ground (matters when the car lands tilted)
+    const V3 rel = w.contactPoint - c.pos;
+    const V3 aJ = mulT(c.rot, cross(rel, axle));
+    const float jinv = 1.f / (k.invMass + dot(k.invInertiaLocal * aJ, aJ));
+    return -0.2f * dot(axle, velAt(c, rel)) * jinv;
 }
 
 // Optional deferred output for parallel GPU carPreTick (race-free wheel-on-ball / wheel-on-car impulses)
@@ -648,6 +610,7 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
 {
     if (dynOut) dynOut->count = 0;
     const float dt = TICK_DT;
+    c.vel0 = c.vel; c.ang0 = c.ang;
     c.totalForce = zero3();
     c.totalTorque = zero3();
     if (c.isDemoed) {
@@ -676,100 +639,20 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
         }
     }
 
-    // 1. Cast wheel rays against arena, ball, and other cars
-    WheelTick w[4];
-    BSIM_PMARK(14);
-    for (int i = 0; i < 4; i++)
-        wheelRay(A, c, k, i, w[i], c.extraPushback[i], Iw, rayBall, rayCars, nCars, selfIdx);
-    BSIM_PMARK(15);
-
+    // 1. Jump, flip, air control, stick force: the game uses the wheel contacts of the last tick here and updates the
+    //    wheels afterwards (measured in the real game, see docs/accuracy.md)
     const bool jumpPressed = ctl.jump && !c.lastJump;
-    int nContact = 0;
-    int nWorldContact = 0;
-    c.wheelContacts = 0;
-    for (int i = 0; i < 4; i++) {
-        nContact += w[i].inContact;
-        if (w[i].inContact && w[i].hitBody < 0) nWorldContact++;
-        c.wheelContacts |= w[i].inContact << i;
-    }
+    const int nContact = popcount4(c.wheelContacts);
     c.onGround = nContact >= 3;
     const float fwdSpeedUU = dot(c.vel, fwd) * BT_TO_UU;
-
-    // 2. _UpdateWheels BEFORE wheelFriction (real RL: zero 1-tick delay on throttle/brake/steer/powerslide!)
-    {
-        const float absFwd = fabsf(fwdSpeedUU);
-        if (ctl.handbrake) c.handbrakeVal += POWERSLIDE_RISE_RATE * dt;
-        else c.handbrakeVal -= POWERSLIDE_FALL_RATE * dt;
-        { const float t = c.handbrakeVal > 0 ? c.handbrakeVal : 0; c.handbrakeVal = t < 1 ? t : 1; }
-
-        float realThrottle = ctl.throttle, realBrake = 0.f;
-        if (ctl.boost && c.boost > 0) realThrottle = 1.f;
-        {
-            float driveSpeedScale = driveTorqueCurve(absFwd);
-            float engineThrottle = realThrottle;
-            if (!ctl.handbrake) {
-                const float absThrottle = fabsf(realThrottle);
-                if (absThrottle > THROTTLE_DEADZONE) {
-                    const int sT = (realThrottle > 0) - (realThrottle < 0), sV = (fwdSpeedUU > 0) - (fwdSpeedUU < 0);
-                    if (absFwd > STOPPING_FORWARD_VEL && sT != sV) {
-                        realBrake = 1.f;
-                        if (absFwd > BRAKING_NO_THROTTLE_SPEED_THRESH) engineThrottle = 0.f;
-                    }
-                } else {
-                    engineThrottle = 0.f;
-                    realBrake = (absFwd < STOPPING_FORWARD_VEL) ? 1.f : COASTING_BRAKE_FACTOR;
-                }
-            }
-            if (nContact < 3) driveSpeedScale *= 0.25f;
-            c.engineForce = engineThrottle * (THROTTLE_TORQUE_AMOUNT * UU_TO_BT) * driveSpeedScale;
-            c.brake = realBrake * (BRAKE_TORQUE_AMOUNT * UU_TO_BT);
-        }
-        {
-            float steerDeg = steerAngleCurveDeg(k.steerDeg, absFwd);
-            if (c.handbrakeVal != 0.f)
-                steerDeg += (powerslideSteerCurveDeg(k.psSteerDeg, absFwd) - steerDeg) * c.handbrakeVal;
-            c.steerAngle = steerDeg * ctl.steer * STEER_DEG_TO_RAD;
-        }
-        const M3 bF = wheelBasis(c.rot, c.steerAngle), bR = wheelBasis(c.rot, 0.f);
-        for (int i = 0; i < 4; i++) {
-            w[i].basis = i < 2 ? bF : bR;
-            if (!w[i].inContact) continue;
-            const V3 latDir = col1(w[i].basis);
-            const V3 longDir = cross(latDir, w[i].contactNormal);
-            float in = 0.f;
-            const V3 wheelDelta = w[i].hardPoint - c.pos;
-            const V3 cv = (cross(c.ang, wheelDelta) + c.vel) * BT_TO_UU;
-            const float base = fabsf(dot(cv, latDir));
-            if (base > 5.f) in = base / (fabsf(dot(cv, longDir)) + base);
-            float lat = latFrictionCurve(in), lon = 1.f;
-            if (c.handbrakeVal != 0.f) {
-                const float h = c.handbrakeVal;
-                lat *= (0.1f - 1.f) * h + 1.f;
-                lon *= (handbrakeLongCurve(in) - 1.f) * h + 1.f;
-            }
-            const bool isSticky = (realThrottle != 0.f) && (w[i].hitBody < 0);
-            if (!isSticky) {
-                const float ns = nonStickyCurve(w[i].contactNormal.z);
-                lat *= ns;
-                lon *= ns;
-            }
-            c.latFriction[i] = lat;
-            c.longFriction[i] = lon;
-        }
-        if (nWorldContact > 0) {
-            V3 sum = zero3();
-            for (int i = 0; i < 4; i++) if (w[i].inContact && w[i].hitBody < 0) sum += w[i].contactNormal;
-            const V3 upDir = isZero(sum) ? up : safeNormalized(sum);
-            const bool fullStick = (realThrottle != 0.f) || (absFwd > STOPPING_FORWARD_VEL);
-            float scale = 0.5f;
-            if (fullStick) scale += 1.f - fabsf(upDir.z);
-            c.totalForce += upDir * scale * (GRAVITY_Z * UU_TO_BT) * CAR_MASS_BT;
-        }
+    const float realThrottle = (ctl.boost && c.boost > 0 && nContact >= 3) ? 1.f : ctl.throttle, airThrottle = c.isBoosting ? 1.f : ctl.throttle;
+    if (!isZero(c.wheelNormal)) {
+        const V3 upDir = safeNormalized(c.wheelNormal);
+        const bool fullStick = realThrottle != 0.f || (fabsf(fwdSpeedUU) > STOPPING_FORWARD_VEL);
+        float scale = 0.5f;
+        if (fullStick) scale += 1.f - fabsf(upDir.z);
+        c.totalForce += upDir * scale * (GRAVITY_Z * UU_TO_BT) * CAR_MASS_BT;
     }
-
-    // 3. Wheel friction impulses using current tick's steer/engine/brake/friction
-    for (int i = 0; i < 4; i++) wheelFriction(c, k, i, w[i], rayBall, rayCars);
-    BSIM_PMARK(16);
 
     // ---- _UpdateJump (real Rocket League: StartJump immediate impulse + full 1.0x JUMP_ACCEL, no 0.62 hack) ----
     if (c.onGround && !c.isJumping) {
@@ -779,13 +662,11 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
             c.jumpTime = 0;
         }
     }
-    bool jumpedNow = false;
     if (c.isJumping) {
         c.isJumping = (c.jumpTime < JUMP_MIN_TIME || (ctl.jump && c.jumpTime < JUMP_MAX_TIME)) ? 1 : 0;
     } else if (c.onGround && jumpPressed) {
         c.isJumping = 1;
         c.jumpTime = 0;
-        jumpedNow = true;
         applyCentralImpulse(c, k, up * JUMP_IMMEDIATE_FORCE * UU_TO_BT * CAR_MASS_BT);
     }
     if (c.isJumping) {
@@ -812,7 +693,7 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
     if (c.isAutoFlipping) {
         if (c.autoFlipTimer <= 0) { c.isAutoFlipping = 0; c.autoFlipTimer = 0; }
         else {
-            c.ang += fwd * CAR_AUTOFLIP_TORQUE * c.autoFlipTorqueScale * dt;
+            c.ang = fwd * CAR_MAX_ANG_SPEED * c.autoFlipTorqueScale;
             c.autoFlipTimer -= dt;
         }
     }
@@ -821,9 +702,8 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
     {
         const float tickTimeScale = dt / (1 / 120.f);
         if (c.onGround) {
-            c.hasDoubleJumped = 0; c.hasFlipped = 0; c.airTime = 0; c.airTimeSinceJump = 0; c.flipTime = 0;
+            c.hasDoubleJumped = 0; c.hasFlipped = 0; c.airTimeSinceJump = 0; c.flipTime = 0;
         } else {
-            c.airTime += dt;
             if (c.hasJumped && !c.isJumping) c.airTimeSinceJump += dt;
             else c.airTimeSinceJump = 0;
             if (jumpPressed && c.airTimeSinceJump < DOUBLEJUMP_MAX_DELAY) {
@@ -871,7 +751,6 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
     if (nContact < 3) {
         const bool updateAirControl = nContact == 0;
         const V3 dPitch = -right, dYaw = up, dRoll = -fwd;
-        bool doAir = false;
         if (c.isFlipping) c.isFlipping = c.hasFlipped && c.flipTime < FLIP_TORQUE_TIME;
         if (c.isFlipping) {
             V3 rel = c.flipRelTorque;
@@ -880,22 +759,14 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
                 const float cancelPitch = c.flipTime >= 0.041f ? ctl.pitch : 0.f;
                 if (rel.y != 0 && cancelPitch != 0) {
                     const int s1 = (rel.y > 0) - (rel.y < 0), s2 = (cancelPitch > 0) - (cancelPitch < 0);
-                    if (s1 == s2) {
-                        torqueY *= 1.f - minf(fabsf(cancelPitch), 1.f);
-                        doAir = true;
-                    }
+                    if (s1 == s2) torqueY *= 1.f - minf(fabsf(cancelPitch), 1.f);
                 }
                 const V3 dodge = v3(rintf(rel.x * FLIP_TORQUE_X), torqueY, 0.f);
                 c.totalTorque += mul(mm(inverse(Iw), c.rot), dodge);
-            } else {
-                doAir = true;
             }
-        } else {
-            doAir = true;
         }
-        doAir = doAir && !c.isAutoFlipping;
-        doAir = doAir && updateAirControl;
-        if (doAir) {
+        // Yaw, roll and damping stay active during a flip, only pitch is locked (measured in the real game)
+        if (updateAirControl) {
             float pts = 1;
             V3 torque;
             if (ctl.pitch != 0 || ctl.yaw != 0 || ctl.roll != 0) {
@@ -905,13 +776,13 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
             } else {
                 torque = zero3();
             }
-            const float dp = dot(dPitch, c.ang) * AIR_DAMP_X * (1 - fabsf(ctl.pitch * pts));
-            const float dy = dot(dYaw, c.ang) * AIR_DAMP_Y * (1 - fabsf(ctl.yaw));
-            const float dr = dot(dRoll, c.ang) * AIR_DAMP_Z;
+            const float dp = dot(dPitch, c.ang0) * AIR_DAMP_X * (1 - fabsf(ctl.pitch * pts));
+            const float dy = dot(dYaw, c.ang0) * AIR_DAMP_Y * (1 - fabsf(ctl.yaw));
+            const float dr = dot(dRoll, c.ang0) * AIR_DAMP_Z;
             const V3 damping = (dYaw * dy) + (dPitch * dp) + (dRoll * dr);
             c.totalTorque += mul(inverse(Iw), torque - damping) * CAR_TORQUE_SCALE;
         }
-        if (ctl.throttle != 0) c.totalForce += fwd * ctl.throttle * THROTTLE_AIR_ACCEL * UU_TO_BT * CAR_MASS_BT;
+        if (updateAirControl && airThrottle != 0) c.totalForce += fwd * airThrottle * THROTTLE_AIR_ACCEL * UU_TO_BT * CAR_MASS_BT;
     } else {
         c.isFlipping = 0;
     }
@@ -920,22 +791,19 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
     {
         const float tickTimeScale = dt / (1 / 120.f);
         if (c.isFlipping) {
+            if (c.flipTime >= FLIP_Z_DAMP_START && (c.vel.z < 0 || c.flipTime < FLIP_Z_DAMP_END))
+                c.vel.z *= powf(1 - FLIP_Z_DAMP_120, tickTimeScale);
             c.flipTime += dt;
-            if (c.flipTime <= FLIP_TORQUE_TIME)
-                if (c.flipTime >= FLIP_Z_DAMP_START && (c.vel.z < 0 || c.flipTime < FLIP_Z_DAMP_END))
-                    c.vel.z *= powf(1 - FLIP_Z_DAMP_120, tickTimeScale);
         } else if (c.hasFlipped) {
             c.flipTime += dt;
         }
     }
 
     // ---- _UpdateAutoRoll ----
-    if (ctl.throttle != 0 && ((nContact > 0 && nContact < 4) || c.worldContact)) {
+    if (ctl.throttle != 0 && nContact < 4 && !c.isFlipping && (nContact > 0 || c.worldContact)) {
         V3 gUp;
         if (nContact > 0) {
-            V3 sum = zero3();
-            for (int i = 0; i < 4; i++) if (w[i].inContact) sum += w[i].contactNormal;
-            gUp = isZero(sum) ? up : safeNormalized(sum);
+            gUp = isZero(c.wheelNormal) ? up : safeNormalized(c.wheelNormal);
         } else {
             gUp = c.worldContactNormal;
         }
@@ -951,13 +819,101 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
     }
     c.worldContact = 0;
 
+    // 1. Cast wheel rays against arena, ball, and other cars
+    WheelTick w[4];
+    BSIM_PMARK(14);
+    for (int i = 0; i < 4; i++)
+        wheelRay(A, c, k, i, w[i], c.extraPushback[i], Iw, rayBall, rayCars, nCars, selfIdx);
+    BSIM_PMARK(15);
+
+    int nNow = 0;
+    c.wheelNormal = zero3();
+    c.wheelContacts = 0;
+    for (int i = 0; i < 4; i++) {
+        nNow += w[i].inContact;
+        if (w[i].inContact && w[i].hitBody < 0) c.wheelNormal += w[i].contactNormal;
+        c.wheelContacts |= w[i].inContact << i;
+    }
+    c.onGround = nNow >= 3;
+
+    // 2. _UpdateWheels BEFORE wheelFriction (real RL: zero 1-tick delay on throttle/brake/steer/powerslide!)
+    {
+        const float absFwd = fabsf(fwdSpeedUU);
+        if (ctl.handbrake) c.handbrakeVal += POWERSLIDE_RISE_RATE * dt;
+        else c.handbrakeVal -= POWERSLIDE_FALL_RATE * dt;
+        { const float t = c.handbrakeVal > 0 ? c.handbrakeVal : 0; c.handbrakeVal = t < 1 ? t : 1; }
+
+        float realBrake = 0.f;
+        {
+            float driveSpeedScale = driveTorqueCurve(absFwd);
+            float engineThrottle = realThrottle;
+            if (!ctl.handbrake) {
+                const float absThrottle = fabsf(realThrottle);
+                if (absThrottle > THROTTLE_DEADZONE) {
+                    const int sT = (realThrottle > 0) - (realThrottle < 0), sV = (fwdSpeedUU > 0) - (fwdSpeedUU < 0);
+                    if (absFwd > STOPPING_FORWARD_VEL && sT != sV) {
+                        realBrake = 1.f;
+                        if (absFwd > BRAKING_NO_THROTTLE_SPEED_THRESH) engineThrottle = 0.f;
+                    }
+                } else {
+                    engineThrottle = 0.f;
+                    realBrake = (absFwd < STOPPING_FORWARD_VEL) ? 1.f : COASTING_BRAKE_FACTOR;
+                }
+            }
+            if (nNow < 3) driveSpeedScale *= 0.25f;
+            c.engineForce = engineThrottle * (THROTTLE_TORQUE_AMOUNT * UU_TO_BT) * driveSpeedScale;
+            c.brake = realBrake * (BRAKE_TORQUE_AMOUNT * UU_TO_BT);
+        }
+        {
+            float steerDeg = steerAngleCurveDeg(k.steerDeg, absFwd);
+            if (c.handbrakeVal != 0.f)
+                steerDeg += (powerslideSteerCurveDeg(k.psSteerDeg, absFwd) - steerDeg) * c.handbrakeVal;
+            c.steerAngle = steerDeg * ctl.steer * STEER_DEG_TO_RAD;
+        }
+        const M3 bF = wheelBasis(c.rot, c.steerAngle), bR = wheelBasis(c.rot, 0.f);
+        for (int i = 0; i < 4; i++) {
+            w[i].basis = i < 2 ? bF : bR;
+            if (!w[i].inContact) continue;
+            const V3 latDir = col1(w[i].basis);
+            const V3 longDir = cross(latDir, w[i].contactNormal);
+            float in = 0.f;
+            const V3 wheelDelta = w[i].hardPoint - c.pos;
+            const V3 cv = (cross(c.ang, wheelDelta) + c.vel) * BT_TO_UU;
+            const float base = fabsf(dot(cv, latDir));
+            if (base > 5.f) in = base / (fabsf(dot(cv, longDir)) + base);
+            float lat = latFrictionCurve(in), lon = 1.f;
+            if (c.handbrakeVal != 0.f) {
+                const float h = c.handbrakeVal;
+                lat *= (0.1f - 1.f) * h + 1.f;
+                lon *= (handbrakeLongCurve(in) - 1.f) * h + 1.f;
+            }
+            const bool isSticky = (realThrottle != 0.f) && (w[i].hitBody < 0);
+            if (!isSticky) {
+                const float ns = nonStickyCurve(w[i].contactNormal.z);
+                lat *= ns;
+                lon *= ns;
+            }
+            c.latFriction[i] = lat;
+            c.longFriction[i] = lon;
+        }
+    }
+
+    // 3. Rolling friction
+    for (int i = 0; i < 4; i++) {
+        w[i].impulse = zero3();
+        if (!w[i].inContact) continue;
+        V3 dir;
+        const float rolling = wheelRolling(c, k, w[i], dir);
+        w[i].impulse = dir * rolling * c.longFriction[i];
+    }
+    BSIM_PMARK(16);
+
     BSIM_PMARK(17);   // wheels/jump/flip/AutoRoll
     // ---- updateVehicleSecond: suspension, then friction impulses ----
     float suspForce[4];
     for (int i = 0; i < 4; i++) {
         if (w[i].inContact) {
-            // If car jumped this tick, suspension sees the post-jump upward velocity -> damping clamps suspension to 0
-            const float rv = jumpedNow ? (w[i].relVel + JUMP_IMMEDIATE_FORCE * UU_TO_BT * w[i].clippedInv) : w[i].relVel;
+            const float rv = w[i].relVel;
             const float f = (k.restLen[i] - w[i].suspLen) * SUSPENSION_STIFFNESS * w[i].clippedInv;
             const float dv = (rv < 0) ? WHEELS_DAMPING_COMPRESSION : WHEELS_DAMPING_RELAXATION;
             float sf = f - (dv * rv);
@@ -1001,6 +957,8 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
             applyImpulse(c, k, Iw, w[i].contactNormal * base, off);
         }
     }
+    for (int i = 0; i < 4; i++)
+        if (w[i].inContact) w[i].impulse = (w[i].impulse + col1(w[i].basis) * wheelSide(c, k, w[i]) * c.latFriction[i]) * (k.mass / 3.f);
     for (int i = 0; i < 4; i++) {
         if (!isZero(w[i].impulse)) {
             const V3 off = w[i].contactPoint - c.pos;
@@ -1025,10 +983,7 @@ BSIM_HD void carPreTick(const ArenaView& A, CarState& c, const Controls& ctl, co
         if (c.isBoosting) {
             const float nb = c.boost - BOOST_USED_PER_SECOND * dt;
             c.boost = nb > 0 ? nb : 0;
-            c.totalForce += (c.onGround ? BOOST_ACCEL_GROUND : BOOST_ACCEL_AIR) * UU_TO_BT * fwd * CAR_MASS_BT;
-            c.timeSinceBoosted = 0;
-        } else {
-            c.timeSinceBoosted += dt;
+            c.totalForce += BOOST_ACCEL * UU_TO_BT * fwd * CAR_MASS_BT;
         }
         c.boost = c.boost < BOOST_MAX ? c.boost : BOOST_MAX;
     }

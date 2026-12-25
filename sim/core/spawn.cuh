@@ -32,7 +32,7 @@ BSIM_HD void carResetState(CarState& c, V3 posUU, float yaw, float boost)
     c.pos = posUU * UU_TO_BT;
     c.rot = spawnRot(yaw);
     c.boost = boost;
-    c.onGround = 1;
+    c.onGround = 1; c.wheelContacts = 15; c.wheelNormal = v3(0.f, 0.f, 1.f);
     c.bumpOther = -1; c.ballTouchTick = -1; c.extraImpulseTick = -1000000;
 }
 
