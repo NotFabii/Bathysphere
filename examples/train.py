@@ -14,7 +14,7 @@ import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from bathysphere import Env, OpponentPool, PPO, PPOConfig, Starts, TrainLog, find_sims, init_distributed  # noqa: E402
+from eclipse_rl import Env, OpponentPool, PPO, PPOConfig, Starts, TrainLog, find_sims, init_distributed  # noqa: E402
 
 
 def main():

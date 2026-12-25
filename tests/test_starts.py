@@ -3,8 +3,8 @@ import csv
 import pytest
 import torch
 
-from bathysphere import DefaultReward, Env, PPO, PPOConfig, SITUATIONS, Sim, Starts, State, TrainLog, find_sims
-from bathysphere.starts import swap_sides
+from eclipse_rl import DefaultReward, Env, PPO, PPOConfig, SITUATIONS, Sim, Starts, State, TrainLog, find_sims
+from eclipse_rl.starts import swap_sides
 
 
 @pytest.mark.parametrize("n_cars", [2, 4, 6])

@@ -13,10 +13,10 @@ if (Test-Path $cudaRoot) {
     $nvcc = Get-ChildItem $cudaRoot -Directory | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName "bin\nvcc.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
     if ($nvcc) { $flags += " -DCMAKE_CUDA_COMPILER=`"$($nvcc -replace '\\','/')`"" }
 }
-if ($Fmad) { $flags += " -DBSIM_FMAD=ON" }
+if ($Fmad) { $flags += " -DESIM_FMAD=ON" }
 if ($Arch -eq "all") { $Arch = "75;86;89;90;100;120" }
 if ($Arch) { $flags += " -DCMAKE_CUDA_ARCHITECTURES=`"$Arch`"" }
 cmd /c "`"$vc`" >nul 2>nul && cmake -S `"$here\sim`" -B `"$here\build`" -G Ninja $flags && cmake --build `"$here\build`" 2>&1"
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
-Write-Host "built: $here\bathysphere\lib"
+Write-Host "built: $here\eclipse_rl\lib"
 

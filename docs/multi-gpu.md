@@ -18,8 +18,8 @@ torchrun --nnodes=2 --node_rank=0 --nproc_per_node=8 --master_addr=<address of t
 `torchrun` does not work on Windows. The included starter does the same there:
 
 ```powershell
-python -m bathysphere.launch --gpus 4 examples/train.py --meshes path/to/collision_meshes
-python -m bathysphere.launch --gpus 1 --nodes 2 --node 0 --master <address of the first machine> examples/train.py ...
+python -m eclipse_rl.launch --gpus 4 examples/train.py --meshes path/to/collision_meshes
+python -m eclipse_rl.launch --gpus 1 --nodes 2 --node 0 --master <address of the first machine> examples/train.py ...
 ```
 
 Every machine needs the code, a library built for its GPU, and the meshes. The machines must reach each other on the
@@ -28,7 +28,7 @@ chosen port and on the ports that the processes open between them, so use a priv
 ## In your own script
 
 ```python
-from bathysphere import Env, PPO, PPOConfig, init_distributed
+from eclipse_rl import Env, PPO, PPOConfig, init_distributed
 
 dist = init_distributed()                            # first, before any Env; does nothing in a normal start
 env = Env("path/to/collision_meshes", n_sims=512, seed=dist.rank)
@@ -66,5 +66,5 @@ network gains less from more GPUs than a large one, because it spends more of it
 | Hangs during training | One process ended or skipped a call. `torchrun` and the starter stop the others on the same machine |
 | Gloo picks the wrong network | Set `GLOO_SOCKET_IFNAME` (or `NCCL_SOCKET_IFNAME`) to the name of the network adapter |
 
-Linux uses NCCL, Windows uses Gloo, which goes through the CPU and is slower. `BATHYSPHERE_BACKEND=gloo` forces Gloo; then
+Linux uses NCCL, Windows uses Gloo, which goes through the CPU and is slower. `ECLIPSE_BACKEND=gloo` forces Gloo; then
 several processes may share one GPU, which is handy for testing.

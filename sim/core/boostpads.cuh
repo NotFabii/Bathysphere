@@ -1,9 +1,9 @@
-// Bathysphere sim – boost pads (original code, written by Claude). Reproduces: RocketSim v2.2.1 BoostPad/BoostPadGrid (MIT, (c) Zealan),
+// EclipseRL sim – boost pads (original code, written by Claude). Reproduces: RocketSim v2.2.1 BoostPad/BoostPadGrid (MIT, (c) Zealan),
 // constants from RLConst::BoostPads (locations per RocketSim, which took them from a "Rocket Science" video).
 #pragma once
 #include "car.cuh"
 
-namespace bsim {
+namespace esim {
 
 constexpr int N_PADS = 34;           // 6 big + 28 small (Soccar)
 // State of all pads of one sim. RocketSim keeps isActive, curLockedCar, prevLockedCar per pad; equivalent here:
@@ -20,7 +20,7 @@ struct PadTick {
 
 // Locations (uu): 6 big (x, y, z = 73), 28 small (x, y, z = 70). Fixed table instead of a stack array per call
 // (GPU: __constant__ memory; same literals, same values).
-#define BSIM_PAD_TABLE {-3584.f, 0.f, 73.f}, {3584.f, 0.f, 73.f}, {-3072.f, 4096.f, 73.f}, {3072.f, 4096.f, 73.f}, \
+#define ESIM_PAD_TABLE {-3584.f, 0.f, 73.f}, {3584.f, 0.f, 73.f}, {-3072.f, 4096.f, 73.f}, {3072.f, 4096.f, 73.f}, \
     {-3072.f, -4096.f, 73.f}, {3072.f, -4096.f, 73.f}, \
     {0.f, -4240.f, 70.f}, {-1792.f, -4184.f, 70.f}, {1792.f, -4184.f, 70.f}, {-940.f, -3308.f, 70.f}, {940.f, -3308.f, 70.f}, \
     {0.f, -2816.f, 70.f}, {-3584.f, -2484.f, 70.f}, {3584.f, -2484.f, 70.f}, {-1788.f, -2302.f, 70.f}, {1788.f, -2302.f, 70.f}, \
@@ -29,11 +29,11 @@ struct PadTick {
     {-3584.f, 2484.f, 70.f}, {3584.f, 2484.f, 70.f}, {0.f, 2816.f, 70.f}, {-940.f, 3308.f, 70.f}, {940.f, 3308.f, 70.f}, \
     {-1792.f, 4184.f, 70.f}, {1792.f, 4184.f, 70.f}, {0.f, 4240.f, 70.f}
 #ifdef __CUDACC__
-__constant__ float c_padPos[34][3] = {BSIM_PAD_TABLE};
+__constant__ float c_padPos[34][3] = {ESIM_PAD_TABLE};
 #endif
-static const float h_padPos[34][3] = {BSIM_PAD_TABLE};
+static const float h_padPos[34][3] = {ESIM_PAD_TABLE};
 
-BSIM_HD V3 padPosUU(int i)
+ESIM_HD V3 padPosUU(int i)
 {
 #ifdef __CUDA_ARCH__
     return v3(c_padPos[i][0], c_padPos[i][1], c_padPos[i][2]);
@@ -47,7 +47,7 @@ BSIM_HD V3 padPosUU(int i)
 struct PadCellMasks { uint64_t col[8], row[10]; };
 constexpr PadCellMasks padCellMasks()
 {
-    constexpr float t[34][3] = {BSIM_PAD_TABLE};
+    constexpr float t[34][3] = {ESIM_PAD_TABLE};
     PadCellMasks m{};
     for (int i = 0; i < N_PADS; i++) {
         m.col[(int)(t[i][0] / 1024 + 4)] |= 1ull << i;
@@ -59,7 +59,7 @@ constexpr PadCellMasks padCellMasks()
 __constant__ PadCellMasks c_padCells = padCellMasks();
 #endif
 static constexpr PadCellMasks h_padCells = padCellMasks();
-BSIM_HD const PadCellMasks& padCells()
+ESIM_HD const PadCellMasks& padCells()
 {
 #ifdef __CUDA_ARCH__
     return c_padCells;
@@ -67,7 +67,7 @@ BSIM_HD const PadCellMasks& padCells()
     return h_padCells;
 #endif
 }
-BSIM_HD int lowBit(uint64_t m)
+ESIM_HD int lowBit(uint64_t m)
 {
 #ifdef __CUDA_ARCH__
     return __ffsll((long long)m) - 1;
@@ -78,14 +78,14 @@ BSIM_HD int lowBit(uint64_t m)
 #endif
 }
 
-BSIM_HD void padsInit(PadState& p)
+ESIM_HD void padsInit(PadState& p)
 {
     for (int i = 0; i < N_PADS; i++) p.cooldown[i] = 0.f;
     for (int c = 0; c < 6; c++) p.prevLocked[c] = 0;
 }
 
 // BoostPad::_PreTickUpdate (curLocked = none: PadTick is cleared)
-BSIM_HD void padsPreTick(PadState& p, PadTick& t)
+ESIM_HD void padsPreTick(PadState& p, PadTick& t)
 {
     for (int i = 0; i < N_PADS; i++)
         if (p.cooldown[i] > 0.f) p.cooldown[i] = fmaxf(p.cooldown[i] - TICK_DT, 0.f);
@@ -94,7 +94,7 @@ BSIM_HD void padsPreTick(PadState& p, PadTick& t)
 
 // BoostPadGrid::CheckCollision + BoostPad::_CheckCollide for one car (after this car's _FinishPhysicsTick).
 // Candidates = pads of cells ix-1..ix+1 / iy-1..iy+1 (clamped), ascending; per-pad test unchanged.
-BSIM_HD void padsCheckCar(const PadState& p, PadTick& t, const CarState& c, int ci, const CarConst& K)
+ESIM_HD void padsCheckCar(const PadState& p, PadTick& t, const CarState& c, int ci, const CarConst& K)
 {
     if (c.isDemoed || c.boost >= 100.f) return;
     const V3 cp = c.pos * BT_TO_UU;
@@ -140,7 +140,7 @@ BSIM_HD void padsCheckCar(const PadState& p, PadTick& t, const CarState& c, int 
 
 // BoostPad::_PostTickUpdate (cooldowns 10 s / 4 s, boost 100 / 12). curLockedCar of a pad = highest car index
 // with the bit set (cars are processed in ascending order, the last one overwrites). Pads in ascending order.
-BSIM_HD void padsPostTick(PadState& p, const PadTick& t, CarState* cars, int nCars)
+ESIM_HD void padsPostTick(PadState& p, const PadTick& t, CarState* cars, int nCars)
 {
     uint64_t taken = 0;   // pads owned by a higher-indexed car
     for (int c = 5; c >= 0; c--) {
@@ -162,4 +162,4 @@ BSIM_HD void padsPostTick(PadState& p, const PadTick& t, CarState* cars, int nCa
     }
 }
 
-} // namespace bsim
+} // namespace esim

@@ -1,4 +1,4 @@
-// Bathysphere – parity test for car_gjk.cuh (gjkPair / gjkBoxTri) against Bullet's real btGjkPairDetector
+// EclipseRL – parity test for car_gjk.cuh (gjkPair / gjkBoxTri) against Bullet's real btGjkPairDetector
 // (RocketSim's Bullet 3.24, btVoronoiSimplexSolver + btGjkEpaPenetrationDepthSolver).
 // Compares the return value (addContactPoint yes/no) and normalOnB, pointOnB, distance bit for bit.
 // Additionally car_boxbox.cuh (boxBoxContacts) against btBoxBoxDetector (all addContactPoint calls in order).
@@ -24,8 +24,8 @@
 #include "core/car_boxbox.cuh"
 #include "core/car_gjk.cuh"
 
-using bsim::M3;
-using bsim::V3;
+using esim::M3;
+using esim::V3;
 
 namespace {
 
@@ -125,7 +125,7 @@ void initCars()
         cars.push_back(c);
     }
 }
-bsim::gjk::GjkShape boxShapeOf(const Car& c) { return bsim::gjkBox(toV(c.box->getImplicitShapeDimensions()), c.box->getMargin()); }
+esim::gjk::GjkShape boxShapeOf(const Car& c) { return esim::gjkBox(toV(c.box->getImplicitShapeDimensions()), c.box->getMargin()); }
 btVector3 heM(const Car& c) { return c.box->getImplicitShapeDimensions() + btVector3(c.box->getMargin(), c.box->getMargin(), c.box->getMargin()); }
 
 // Point on the box surface (incl. margin) in the local frame and normal (face, edge or corner)
@@ -153,7 +153,7 @@ void surfacePoint(const btVector3& h, btVector3& p, btVector3& n, int kind)
 }
 
 struct Pair {
-    bsim::gjk::GjkShape a, b;
+    esim::gjk::GjkShape a, b;
     btConvexShape* sa;
     btConvexShape* sb;
     btTransform ta, tb;
@@ -174,7 +174,7 @@ void runPair(Stats& st, Pair& pr)
 
     V3 n, p;
     float d;
-    const bool mine = bsim::gjkPair(pr.a, toM(pr.ta.getBasis()), toV(pr.ta.getOrigin()), pr.b, toM(pr.tb.getBasis()),
+    const bool mine = esim::gjkPair(pr.a, toM(pr.ta.getBasis()), toV(pr.ta.getOrigin()), pr.b, toM(pr.tb.getBasis()),
                                   toV(pr.tb.getOrigin()), pr.maxDist2, n, p, d);
     st.n++;
     if (rec.calls > 1) st.multiCalls++;
@@ -211,7 +211,7 @@ void runBoxBox(Stats& st, const Car& c0, const Car& c1, const btTransform& ta, c
     det.getClosestPoints(in, rec);
     V3 n[4], p[4];
     float d[4];
-    const int cnt = bsim::boxBoxContacts(toM(ta.getBasis()), toV(ta.getOrigin()), toV(c0.box->getHalfExtentsWithMargin()),
+    const int cnt = esim::boxBoxContacts(toM(ta.getBasis()), toV(ta.getOrigin()), toV(c0.box->getHalfExtentsWithMargin()),
                                        toM(tb.getBasis()), toV(tb.getOrigin()), toV(c1.box->getHalfExtentsWithMargin()),
                                        BT_LARGE_FLOAT, n, p, d);
     st.n++;
@@ -293,7 +293,7 @@ void caseBoxTri(Stats& st, int mode, int sizeClass, int special)
     tri.setMargin(0.f);
     Pair pr;
     pr.a = boxShapeOf(car);
-    pr.b.type = bsim::gjk::SHAPE_TRIANGLE;
+    pr.b.type = esim::gjk::SHAPE_TRIANGLE;
     pr.b.h = {0, 0, 0};
     pr.b.margin = 0.f;
     for (int i = 0; i < 3; i++) pr.b.t[i] = toV(v[i]);
@@ -308,8 +308,8 @@ void caseBoxTri(Stats& st, int mode, int sizeClass, int special)
     // wrapper gjkBoxTri must return the same as gjkPair
     V3 n1, p1, n2, p2;
     float d1 = 0, d2 = 0;
-    const bool r1 = bsim::gjkPair(pr.a, toM(pr.ta.getBasis()), toV(o), pr.b, bsim::identity3(), V3{0, 0, 0}, pr.maxDist2, n1, p1, d1);
-    const bool r2 = bsim::gjkBoxTri(toM(pr.ta.getBasis()), toV(o), pr.a.h, pr.a.margin, pr.b.t[0], pr.b.t[1], pr.b.t[2],
+    const bool r1 = esim::gjkPair(pr.a, toM(pr.ta.getBasis()), toV(o), pr.b, esim::identity3(), V3{0, 0, 0}, pr.maxDist2, n1, p1, d1);
+    const bool r2 = esim::gjkBoxTri(toM(pr.ta.getBasis()), toV(o), pr.a.h, pr.a.margin, pr.b.t[0], pr.b.t[1], pr.b.t[2],
                                   pr.maxDist2, n2, p2, d2);
     if (r1 != r2 || (r1 && (bits(d1) != bits(d2) || memcmp(&n1, &n2, 12) || memcmp(&p1, &p2, 12)))) {
         printf("ERROR: gjkBoxTri != gjkPair\n");
@@ -338,7 +338,7 @@ void caseBoxSphere(Stats& st, int mode)
     const btTransform tA(R, o);
     Pair pr;
     pr.a = boxShapeOf(car);
-    pr.b = bsim::gjkSphere(BALL_R);
+    pr.b = esim::gjkSphere(BALL_R);
     pr.sa = car.box;
     pr.sb = &sphere;
     pr.ta = tA;

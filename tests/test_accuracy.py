@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from bathysphere import Sim
+from eclipse_rl import Sim
 
 EVERY = 10          # ticks between the recorded positions
 

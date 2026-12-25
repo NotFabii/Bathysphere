@@ -8,7 +8,7 @@ from setuptools.command.bdist_wheel import bdist_wheel
 class PlatformWheel(bdist_wheel):
     def finalize_options(self):
         super().finalize_options()
-        if glob.glob("bathysphere/lib/*bathysphere_sim.*"):
+        if glob.glob("eclipse_rl/lib/*eclipse_sim.*"):
             self.root_is_pure = False
 
     def get_tag(self):

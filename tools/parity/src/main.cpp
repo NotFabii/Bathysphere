@@ -1,4 +1,4 @@
-// Parity harness: Bathysphere vs. RocketSim (derived from the project harness parity/src/main.cpp)
+// Parity harness: EclipseRL vs. RocketSim (derived from the project harness parity/src/main.cpp)
 // Originally: CARL vs. RocketSim (pinned v2.2.1), tick by tick, same initial states and inputs.
 // Output: CSV, one row per (scenario, tick, object, simulator). Analysis: parity/analyze.py.
 //
@@ -92,7 +92,7 @@ std::vector<Scenario> scenarios()
     s.push_back({ "ball_into_goal", "ball_arena", 120, { {0, 4000, 300}, {0, 3000, 0}, {0, 0, 0} }, {}, idle });
     s.push_back({ "ball_grazing_wall", "ball_arena", 120, { {3500, -1000, 400}, {600, 2500, 0}, {0, 0, 0} }, {}, idle });
     s.push_back({ "ball_hispeed_floor", "ball_arena", 90, { {0, 0, 400}, {3000, 0, -4000}, {0, 0, 0} }, {}, idle });
-    // Random throws (Bathysphere addition, Claude): 40 deterministic starts, 600 ticks (5 s), so that walls, corners,
+    // Random throws (EclipseRL addition, Claude): 40 deterministic starts, 600 ticks (5 s), so that walls, corners,
     // ramps, goals and ceiling are hit in many combinations.
     {
         uint32_t st = 12345u;
@@ -235,7 +235,7 @@ int main(int argc, char** argv)
     if (argc < 3) { std::fprintf(stderr, "usage: %s <collision_meshes_dir> <out.csv> [filter]\n", argv[0]); return 2; }
     const std::string filter = argc > 3 ? argv[3] : "";
     RS::Init(argv[1], true);
-    bsimInit(argv[1]);
+    esimInit(argv[1]);
 #ifndef PARITY_CARL
     {   // Check: replicated BVH traversal order == Bullet
         struct Cb : btTriangleCallback {
@@ -247,12 +247,12 @@ int main(int argc, char** argv)
         for (size_t i = 0; i < shapes.size(); i++) {
             Cb cb;
             shapes[i]->processAllTriangles(&cb, btVector3(-1e6f, -1e6f, -1e6f), btVector3(1e6f, 1e6f, 1e6f));
-            const std::vector<int>* mine = bsimBvhOrder((int)i);
+            const std::vector<int>* mine = esimBvhOrder((int)i);
             if (!mine || *mine != cb.v) {
                 bad++;
                 size_t k = 0;
                 while (mine && k < mine->size() && k < cb.v.size() && (*mine)[k] == cb.v[k]) k++;
-                std::printf("[bvh] mesh %zu: MISMATCH (bullet %zu, bathysphere %zu, equal up to %zu)\n", i, cb.v.size(), mine ? mine->size() : 0, k);
+                std::printf("[bvh] mesh %zu: MISMATCH (bullet %zu, eclipse %zu, equal up to %zu)\n", i, cb.v.size(), mine ? mine->size() : 0, k);
             }
         }
         std::printf("[bvh] %zu meshes, %d mismatched\n", shapes.size(), bad);
@@ -283,7 +283,7 @@ int main(int argc, char** argv)
 #endif
         const int n = (int)cars.size();
 
-        bsimSetup(sc.ball, cars.data(), n);
+        esimSetup(sc.ball, cars.data(), n);
 
         RS::Arena* arena = RS::Arena::Create(RS::GameMode::SOCCAR);
         if (std::getenv("PARITY_BPCHECK") && nRun == 0) {   // broadphase cells of both sides after one step
@@ -315,7 +315,7 @@ int main(int argc, char** argv)
             }
             std::fclose(fr);
             FILE* fe = std::fopen("bp_se.txt", "w");
-            bsimDumpBroadphase(fe);
+            esimDumpBroadphase(fe);
             std::fclose(fe);
         }
         if (std::getenv("PARITY_STATICS") && nRun == 0) {   // static objects: uid, shape type, broadphase AABB (BT)
@@ -346,15 +346,15 @@ int main(int argc, char** argv)
         ObjState cb, cc[MAX_CARS];
         for (int tick = 0; tick <= sc.ticks; tick++) {
             // log the state AFTER `tick` ticks (tick 0 = injected initial state)
-            bsimCapture(&cb, cc, n);
+            esimCapture(&cb, cc, n);
             RS::BallState b = arena->ball->GetState();
             ObjState rb{}; rb.pos = pv(b.pos); rb.vel = pv(b.vel); rb.ang = pv(b.angVel); rb.ballTouchTick = -1;
             rb.scored = arena->IsBallScored();
-            writeRow(f, sc, tick, "ball", "bsim", cb);
+            writeRow(f, sc, tick, "ball", "esim", cb);
             writeRow(f, sc, tick, "ball", "rs", rb);
             for (int c = 0; c < (int)sc.cars.size(); c++) {
                 char name[8]; std::snprintf(name, sizeof name, "car%d", c);
-                writeRow(f, sc, tick, name, "bsim", cc[c]);
+                writeRow(f, sc, tick, name, "esim", cc[c]);
                 writeRow(f, sc, tick, name, "rs", rsCar(rsCars[c]));
             }
             // After a goal CARL resets the ball, RocketSim (without game logic) does not -> scenario ends at the goal tick
@@ -378,8 +378,8 @@ int main(int argc, char** argv)
             }
             const bool ballDbg = g_ballDbg && sc.name == g_ballDbgScen && (g_ballDbgTick < 0 || tick == g_ballDbgTick);
             if (ballDbg) std::printf("TICKDBG %d\n", tick + 1);
-            if (ballDbg) bsimDumpBallContacts();
-            bsimStep(ctl, n);
+            if (ballDbg) esimDumpBallContacts();
+            esimStep(ctl, n);
             arena->Step(1);
             if (ballDbg) {   // RocketSim: manifolds of this tick (only released in the next tick)
                 auto* disp = arena->_bulletWorld.getDispatcher();

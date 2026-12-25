@@ -1,6 +1,6 @@
 """The trained agent without PyTorch: turns an RLBot game packet into controls. Needs only numpy.
 
-Builds the same observation as bathysphere.DefaultObs. If you trained with your own observations or actions, change
+Builds the same observation as eclipse_rl.DefaultObs. If you trained with your own observations or actions, change
 Agent.observe() and Agent.act() to match them.
 """
 import json

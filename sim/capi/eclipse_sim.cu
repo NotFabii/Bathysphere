@@ -1,4 +1,4 @@
-// Bathysphere – C interface of the GPU simulator.
+// EclipseRL – C interface of the GPU simulator.
 // Every tick runs these kernels, a whole step is captured into one CUDA graph:
 //   1. kCarPreTickT : one thread per car. Controls, wheels, forces.
 //   2. kFastStepT   : one thread per match. Closed-form step if nothing touches anything, otherwise the match goes on a list.
@@ -17,15 +17,15 @@
 #include <cuda_runtime.h>
 #include "../core/sim.cuh"
 #include "../host/arena_host.h"
-#include "bathysphere_sim.h"
+#include "eclipse_sim.h"
 
-using namespace bsim;
+using namespace esim;
 
 static thread_local std::string g_err;
 #define CKR(x, ret) do { cudaError_t e_ = (x); if (e_ != cudaSuccess) { g_err = std::string(#x) + ": " + cudaGetErrorString(e_); return ret; } } while (0)
 
-BSIM_API const char* bsim_last_error() { return g_err.c_str(); }
-BSIM_API int bsim_version() { return 4; }
+ESIM_API const char* esim_last_error() { return g_err.c_str(); }
+ESIM_API int esim_version() { return 4; }
 
 __constant__ CarConst cBodies[N_BODIES];
 
@@ -283,7 +283,7 @@ __device__ __noinline__ void kickoffKeepBroadphaseT(BallState& ball, CarState* c
 
 __device__ __forceinline__ Controls loadCtl(const float* __restrict__ ctl, int i, int c, int nCars)
 {
-    const float* p = ctl + ((size_t)i * nCars + c) * BSIM_CTL_W;
+    const float* p = ctl + ((size_t)i * nCars + c) * ESIM_CTL_W;
     const float4 a = __ldg(reinterpret_cast<const float4*>(p));
     const float4 b = __ldg(reinterpret_cast<const float4*>(p + 4));
     Controls k;
@@ -318,8 +318,8 @@ struct Aux {
     uint32_t* keptStamp;    // [(NC + pairs) * nSims] per car (arena), then per pair of cars
     KeptPoint* keptArena;   // [nSims * NC * KEPT_POINTS] whole points one after the other: few cars need them
     KeptPoint* keptPair;    // [nSims * pairs * MANIFOLD_POINTS]
-    int32_t* noTouchTicks;  // [nSims] physics ticks since the last ball touch (bsim_transition)
-    int32_t* epTicks;       // [nSims] physics ticks since the episode started (bsim_transition)
+    int32_t* noTouchTicks;  // [nSims] physics ticks since the last ball touch (esim_transition)
+    int32_t* epTicks;       // [nSims] physics ticks since the episode started (esim_transition)
     uint32_t* dCounter;     // [1] monotonic step counter on GPU (for graph reuse)
     uint32_t seed;
 };
@@ -907,7 +907,7 @@ __global__ void kResetT(uint32_t* __restrict__ g, int nSims, const uint8_t* __re
 template <int NC>
 __device__ __forceinline__ void exportSimT(const uint32_t* g, int i, int nSims, int bits, float* out)
 {
-    constexpr int W = BSIM_BALL_W + NC * BSIM_CAR_W + BSIM_PADS_W;
+    constexpr int W = ESIM_BALL_W + NC * ESIM_CAR_W + ESIM_PADS_W;
     float* o = out + (size_t)i * W;
     o[0] = ldF(g, 0, i, nSims) * BT_TO_UU;
     o[1] = ldF(g, 1, i, nSims) * BT_TO_UU;
@@ -1047,7 +1047,7 @@ __global__ void kSetStateT(uint32_t* __restrict__ g, int nSims, const float* __r
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= nSims) return;
     if (mask && !mask[i]) return;
-    constexpr int W = BSIM_BALL_W + NC * BSIM_CAR_W + BSIM_PADS_W;
+    constexpr int W = ESIM_BALL_W + NC * ESIM_CAR_W + ESIM_PADS_W;
     const float* s = in + (size_t)i * W;
     BallState ball{};
     ball.pos = v3(s[0], s[1], s[2]) * UU_TO_BT;
@@ -1105,7 +1105,7 @@ struct Arena {
 struct StepArgs {
     const float* ctl = nullptr;
     int32_t* goal = nullptr;
-    uint8_t* done = nullptr;        // the members from here on are only used by bsim_transition
+    uint8_t* done = nullptr;        // the members from here on are only used by esim_transition
     float* finalOut = nullptr;
     float* stateOut = nullptr;
     int maxTicks = 0, noTouchTicks = 0;
@@ -1176,7 +1176,7 @@ template <class T> static T* upload(const std::vector<T>& v, std::vector<void*>&
     return d;
 }
 
-BSIM_API void* bsim_arena_load(const char* meshDir)
+ESIM_API void* esim_arena_load(const char* meshDir)
 {
     ArenaHost ah;
     if (!ah.load(meshDir)) { g_err = std::string("could not load collision meshes from ") + meshDir; return nullptr; }
@@ -1203,7 +1203,7 @@ BSIM_API void* bsim_arena_load(const char* meshDir)
     return a;
 }
 
-BSIM_API void bsim_arena_free(void* arena)
+ESIM_API void esim_arena_free(void* arena)
 {
     Arena* a = (Arena*)arena;
     if (!a) return;
@@ -1211,9 +1211,9 @@ BSIM_API void bsim_arena_free(void* arena)
     delete a;
 }
 
-BSIM_API int bsim_state_width(int nCars) { return BSIM_BALL_W + nCars * BSIM_CAR_W + BSIM_PADS_W; }
+ESIM_API int esim_state_width(int nCars) { return ESIM_BALL_W + nCars * ESIM_CAR_W + ESIM_PADS_W; }
 
-BSIM_API void* bsim_create(void* arena, int nSims, int nCars, int tickSkip, uint32_t seed)
+ESIM_API void* esim_create(void* arena, int nSims, int nCars, int tickSkip, uint32_t seed)
 {
     if (!arena) { g_err = "arena is NULL"; return nullptr; }
     if (nCars < 2 || nCars > MAX_CARS_SIM || nCars % 2) { g_err = "n_cars must be 2, 4 or 6"; return nullptr; }
@@ -1257,7 +1257,7 @@ BSIM_API void* bsim_create(void* arena, int nSims, int nCars, int tickSkip, uint
     return e;
 }
 
-BSIM_API void bsim_free(void* env)
+ESIM_API void esim_free(void* env)
 {
     Env* e = (Env*)env;
     if (!e) return;
@@ -1285,7 +1285,7 @@ BSIM_API void bsim_free(void* env)
     delete e;
 }
 
-BSIM_API int bsim_set_body(void* env, int bodyId)
+ESIM_API int esim_set_body(void* env, int bodyId)
 {
     Env* e = (Env*)env;
     if (!e || bodyId < 0 || bodyId >= N_BODIES) { g_err = "invalid body_id (must be 0..5)"; return 1; }
@@ -1296,7 +1296,7 @@ BSIM_API int bsim_set_body(void* env, int bodyId)
     return 0;
 }
 
-BSIM_API int bsim_reset(void* env, const uint8_t* mask, void* stream)
+ESIM_API int esim_reset(void* env, const uint8_t* mask, void* stream)
 {
     Env* e = (Env*)env;
     cudaStream_t s = (cudaStream_t)stream;
@@ -1350,7 +1350,7 @@ static int launchStep(Env* e, StepGraph& g, const StepArgs& a, cudaStream_t s)
     return 0;
 }
 
-BSIM_API int bsim_step(void* env, const float* ctl, int32_t* goal, void* stream)
+ESIM_API int esim_step(void* env, const float* ctl, int32_t* goal, void* stream)
 {
     Env* e = (Env*)env;
     StepArgs a;
@@ -1358,7 +1358,7 @@ BSIM_API int bsim_step(void* env, const float* ctl, int32_t* goal, void* stream)
     return launchStep<false>(e, e->stepGraph, a, (cudaStream_t)stream);
 }
 
-BSIM_API int bsim_transition(void* env, const float* ctl, int32_t* goal, uint8_t* done, float* finalOut, float* stateOut,
+ESIM_API int esim_transition(void* env, const float* ctl, int32_t* goal, uint8_t* done, float* finalOut, float* stateOut,
                              int maxTicks, int noTouchTicks, void* stream)
 {
     Env* e = (Env*)env;
@@ -1368,18 +1368,18 @@ BSIM_API int bsim_transition(void* env, const float* ctl, int32_t* goal, uint8_t
     return launchStep<true>(e, e->transitionGraph, a, (cudaStream_t)stream);
 }
 
-BSIM_API int bsim_predict_ball(void* env, const float* stateIn, float* out, int nSteps, int tickSkip, void* stream)
+ESIM_API int esim_predict_ball(void* env, const float* stateIn, float* out, int nSteps, int tickSkip, void* stream)
 {
     Env* e = (Env*)env;
     if (nSteps < 1 || tickSkip < 1) { g_err = "n_steps and tick_skip must be >= 1"; return 1; }
     const int bs = 64, nb = (e->nSims + bs - 1) / bs;
-    kPredictBall<<<nb, bs, 0, (cudaStream_t)stream>>>(e->arena->dv, e->nSims, bsim_state_width(e->nCars), stateIn, out,
+    kPredictBall<<<nb, bs, 0, (cudaStream_t)stream>>>(e->arena->dv, e->nSims, esim_state_width(e->nCars), stateIn, out,
                                                       nSteps, tickSkip);
     CKR(cudaGetLastError(), 1);
     return 0;
 }
 
-BSIM_API int bsim_export(void* env, float* out, void* stream)
+ESIM_API int esim_export(void* env, float* out, void* stream)
 {
     Env* e = (Env*)env;
     cudaStream_t s = (cudaStream_t)stream;
@@ -1391,7 +1391,7 @@ BSIM_API int bsim_export(void* env, float* out, void* stream)
     return 0;
 }
 
-BSIM_API int bsim_set_state(void* env, const float* stateIn, const uint8_t* mask, void* stream)
+ESIM_API int esim_set_state(void* env, const float* stateIn, const uint8_t* mask, void* stream)
 {
     Env* e = (Env*)env;
     cudaStream_t s = (cudaStream_t)stream;

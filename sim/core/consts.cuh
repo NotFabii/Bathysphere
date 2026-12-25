@@ -1,11 +1,11 @@
-// Bathysphere sim – game constants.
+// EclipseRL sim – game constants.
 // Origin: unless noted otherwise RocketSim v2.2.1 (MIT, Zealan) `src/RLConst.h` or
 // `src/Sim/Car/CarConfig/CarConfig.cpp` (Octane). These values are treated as facts about Rocket League.
 // Internal computation in Bullet units (1 BT = 50 uu) like RocketSim, so rounding stays close (decision: Claude).
 #pragma once
 #include "vmath.cuh"
 
-namespace bsim {
+namespace esim {
 
 constexpr float UU_TO_BT = 1.f / 50.f;   // RocketSim BaseInc.h
 constexpr float BT_TO_UU = 50.f;
@@ -45,4 +45,4 @@ constexpr float SLEEP_ANG_THRESH = 1.0f;           // btRigidBody default m_angu
 constexpr float SLEEP_TIME = 2.0f;                 // gDeactivationTime
 constexpr float ANGULAR_MOTION_THRESHOLD = 0.5f * 1.5707963267948966f; // btTransformUtil
 
-} // namespace bsim
+} // namespace esim

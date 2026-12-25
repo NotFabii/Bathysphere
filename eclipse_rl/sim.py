@@ -1,4 +1,4 @@
-"""Python binding of the Bathysphere GPU simulator (ctypes, zero-copy torch tensors on the GPU)."""
+"""Python binding of the EclipseRL GPU simulator (ctypes, zero-copy torch tensors on the GPU)."""
 from __future__ import annotations
 
 import ctypes
@@ -13,7 +13,7 @@ CAR_W = 22
 PADS_W = 34
 CTL_W = 8
 N_PADS = 34
-LIB_VERSION = 4     # bsim_version() of the library this file belongs to
+LIB_VERSION = 4     # esim_version() of the library this file belongs to
 
 BODY_OCTANE = 0
 BODY_DOMINUS = 1
@@ -44,35 +44,35 @@ PAD_POSITIONS = torch.tensor([
 
 def _load_library() -> ctypes.CDLL:
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
-    name = "bathysphere_sim.dll" if sys.platform == "win32" else "libbathysphere_sim.so"
+    name = "eclipse_sim.dll" if sys.platform == "win32" else "libeclipse_sim.so"
     path = os.path.join(here, name)
     if not os.path.exists(path):
         raise FileNotFoundError(f"{path} not found - build the simulator first (build.ps1 / build.sh)")
     lib = ctypes.CDLL(path)
     vp, i32, u32 = ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32
-    lib.bsim_last_error.restype = ctypes.c_char_p
-    lib.bsim_version.restype = i32
-    lib.bsim_arena_load.argtypes = [ctypes.c_char_p]
-    lib.bsim_arena_load.restype = vp
-    lib.bsim_arena_free.argtypes = [vp]
-    lib.bsim_create.argtypes = [vp, i32, i32, i32, u32]
-    lib.bsim_create.restype = vp
-    lib.bsim_free.argtypes = [vp]
-    lib.bsim_state_width.argtypes = [i32]
-    lib.bsim_state_width.restype = i32
-    for fn in (lib.bsim_reset, lib.bsim_step, lib.bsim_export):
+    lib.esim_last_error.restype = ctypes.c_char_p
+    lib.esim_version.restype = i32
+    lib.esim_arena_load.argtypes = [ctypes.c_char_p]
+    lib.esim_arena_load.restype = vp
+    lib.esim_arena_free.argtypes = [vp]
+    lib.esim_create.argtypes = [vp, i32, i32, i32, u32]
+    lib.esim_create.restype = vp
+    lib.esim_free.argtypes = [vp]
+    lib.esim_state_width.argtypes = [i32]
+    lib.esim_state_width.restype = i32
+    for fn in (lib.esim_reset, lib.esim_step, lib.esim_export):
         fn.restype = i32
-    lib.bsim_reset.argtypes = [vp, vp, vp]
-    lib.bsim_step.argtypes = [vp, vp, vp, vp]
-    lib.bsim_export.argtypes = [vp, vp, vp]
-    if lib.bsim_version() < LIB_VERSION:
+    lib.esim_reset.argtypes = [vp, vp, vp]
+    lib.esim_step.argtypes = [vp, vp, vp, vp]
+    lib.esim_export.argtypes = [vp, vp, vp]
+    if lib.esim_version() < LIB_VERSION:
         raise RuntimeError(f"{path} is from an older version - build the simulator again (build.ps1 / build.sh)")
-    for fn in (lib.bsim_set_body, lib.bsim_set_state, lib.bsim_transition, lib.bsim_predict_ball):
+    for fn in (lib.esim_set_body, lib.esim_set_state, lib.esim_transition, lib.esim_predict_ball):
         fn.restype = i32
-    lib.bsim_set_body.argtypes = [vp, i32]
-    lib.bsim_set_state.argtypes = [vp, vp, vp, vp]
-    lib.bsim_transition.argtypes = [vp, vp, vp, vp, vp, vp, i32, i32, vp]
-    lib.bsim_predict_ball.argtypes = [vp, vp, vp, i32, i32, vp]
+    lib.esim_set_body.argtypes = [vp, i32]
+    lib.esim_set_state.argtypes = [vp, vp, vp, vp]
+    lib.esim_transition.argtypes = [vp, vp, vp, vp, vp, vp, i32, i32, vp]
+    lib.esim_predict_ball.argtypes = [vp, vp, vp, i32, i32, vp]
     return lib
 
 
@@ -89,7 +89,7 @@ def _get_lib() -> ctypes.CDLL:
 
 def _check(ok: bool):
     if not ok:
-        raise RuntimeError("bathysphere_sim: " + _get_lib().bsim_last_error().decode(errors="replace"))
+        raise RuntimeError("eclipse_sim: " + _get_lib().esim_last_error().decode(errors="replace"))
 
 
 def _arena(mesh_dir: str) -> int:
@@ -99,7 +99,7 @@ def _arena(mesh_dir: str) -> int:
         raise FileNotFoundError(f"collision mesh folder not found: {path}")
     key = (path, torch.cuda.current_device())
     if key not in _arenas:
-        h = _get_lib().bsim_arena_load(path.encode())
+        h = _get_lib().esim_arena_load(path.encode())
         _check(h is not None)
         _arenas[key] = h
     return _arenas[key]
@@ -168,13 +168,13 @@ class Sim:
         if self.device.index is None:
             self.device = torch.device("cuda", torch.cuda.current_device())
         with torch.cuda.device(self.device):
-            self.handle = self.lib.bsim_create(_arena(mesh_dir), n_sims, n_cars, tick_skip, seed & 0xFFFFFFFF)
+            self.handle = self.lib.esim_create(_arena(mesh_dir), n_sims, n_cars, tick_skip, seed & 0xFFFFFFFF)
         _check(self.handle is not None)
         self.n_sims, self.n_cars, self.tick_skip = n_sims, n_cars, tick_skip
         self.body_id = _resolve_body(body)
         if self.body_id != BODY_OCTANE:
             self.set_body(self.body_id)
-        self.width = self.lib.bsim_state_width(n_cars)
+        self.width = self.lib.esim_state_width(n_cars)
         self.state = torch.zeros(n_sims, self.width, device=self.device)
         self.goal = torch.zeros(n_sims, dtype=torch.int32, device=self.device)
         self.controls = torch.zeros(n_sims, n_cars, CTL_W, device=self.device)
@@ -197,12 +197,12 @@ class Sim:
     def set_body(self, body: int | str) -> None:
         """Select one of the 6 official Psyonix car hitbox presets."""
         bid = _resolve_body(body)
-        _check(self.lib.bsim_set_body(self.handle, bid) == 0)
+        _check(self.lib.esim_set_body(self.handle, bid) == 0)
         self.body_id = bid
 
     def reset(self, mask: torch.Tensor | None = None) -> State:
         """New random kickoff for all sims (mask=None) or for the sims where mask is True."""
-        self._call(self.lib.bsim_reset, self._as_mask(mask))
+        self._call(self.lib.esim_reset, self._as_mask(mask))
         return self.export()
 
     def set_state(self, state: torch.Tensor, mask: torch.Tensor | None = None) -> State:
@@ -210,14 +210,14 @@ class Sim:
         src = state.to(device=self.device, dtype=torch.float32).contiguous()
         if src.shape != (self.n_sims, self.width):
             raise ValueError(f"Expected state shape {(self.n_sims, self.width)}, got {tuple(src.shape)}")
-        self._call(self.lib.bsim_set_state, src, self._as_mask(mask))
+        self._call(self.lib.esim_set_state, src, self._as_mask(mask))
         return self.export()
 
     def step(self, controls: torch.Tensor) -> torch.Tensor:
         """controls: [n_sims, n_cars, 8]. Returns goal [n_sims] (0 none, 1 blue scored, 2 orange scored).
         A sim with a goal already starts the next kickoff."""
         self.controls.copy_(controls)   # fixed buffer: the CUDA graph inside the library keeps its address
-        self._call(self.lib.bsim_step, self.controls, self.goal)
+        self._call(self.lib.esim_step, self.controls, self.goal)
         return self.goal
 
     def transition(self, controls: torch.Tensor, max_ticks: int = 0,
@@ -229,7 +229,7 @@ class Sim:
         max_ticks limits the length of an episode, no_touch_ticks the time without a ball touch (0 = off).
         """
         self.controls.copy_(controls)
-        self._call(self.lib.bsim_transition, self.controls, self.goal, self.done, self.final_state, self.state,
+        self._call(self.lib.esim_transition, self.controls, self.goal, self.done, self.final_state, self.state,
                    max_ticks, no_touch_ticks)
         return self.goal, self.done
 
@@ -243,11 +243,11 @@ class Sim:
         if src.shape != self.state.shape:
             raise ValueError(f"Expected state shape {tuple(self.state.shape)}, got {tuple(src.shape)}")
         out = torch.empty(self.n_sims, n_steps + 1, BALL_W, device=self.device)
-        self._call(self.lib.bsim_predict_ball, src, out, n_steps, tick_skip or self.tick_skip)
+        self._call(self.lib.esim_predict_ball, src, out, n_steps, tick_skip or self.tick_skip)
         return out
 
     def export(self) -> State:
-        self._call(self.lib.bsim_export, self.state)
+        self._call(self.lib.esim_export, self.state)
         return self._state_view
 
     def view(self) -> State:
@@ -259,7 +259,7 @@ class Sim:
 
     def close(self):
         if getattr(self, "handle", None):
-            self.lib.bsim_free(self.handle)
+            self.lib.esim_free(self.handle)
             self.handle = None
 
     def __del__(self):

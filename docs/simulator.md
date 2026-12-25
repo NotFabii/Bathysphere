@@ -4,7 +4,7 @@
 
 ```python
 import torch
-from bathysphere import Sim
+from eclipse_rl import Sim
 
 sim = Sim("path/to/collision_meshes", n_sims=1024, n_cars=4, tick_skip=8, seed=0, body="octane")
 ```
@@ -31,7 +31,7 @@ Unreal units, seconds and radians.
 | `team` (0 blue, 1 orange) | `[N, C]` | car + 19 |
 | `touched` (the ball, during the last step) | `[N, C]` | car + 20 |
 | `supersonic` | `[N, C]` | car + 21 |
-| `pads` (1 = available) | `[N, 34]` | last 34, order in `bathysphere.sim.PAD_POSITIONS` |
+| `pads` (1 = available) | `[N, 34]` | last 34, order in `eclipse_rl.sim.PAD_POSITIONS` |
 
 Car `c` starts at column `9 + 22 * c`.
 
@@ -104,5 +104,5 @@ compilers or build options (`-Fmad`) round differently, and matches drift apart 
 ## C interface
 
 Other languages can use the library directly, see
-[`sim/capi/bathysphere_sim.h`](../sim/capi/bathysphere_sim.h). All buffers are CUDA device pointers. Functions return 0 on
-success; `bsim_last_error()` has the reason otherwise.
+[`sim/capi/eclipse_sim.h`](../sim/capi/eclipse_sim.h). All buffers are CUDA device pointers. Functions return 0 on
+success; `esim_last_error()` has the reason otherwise.

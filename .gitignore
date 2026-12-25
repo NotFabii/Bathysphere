@@ -1,5 +1,5 @@
 build/
-bathysphere/lib/
+eclipse_rl/lib/
 __pycache__/
 *.pyc
 runs/

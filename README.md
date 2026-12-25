@@ -1,4 +1,4 @@
-# Bathysphere
+# EclipseRL
 
 **A Rocket League simulator that runs entirely on the GPU, with a PPO learner that never leaves it.**
 
@@ -8,7 +8,7 @@
 that is not part of this repository. Drawn with [`examples/render.py`](examples/render.py), which does the same with your own
 checkpoints.*
 
-Self-play reinforcement learning needs billions of steps, and physics on the CPU is usually the bottleneck. Bathysphere
+Self-play reinforcement learning needs billions of steps, and physics on the CPU is usually the bottleneck. EclipseRL
 puts physics, observations, rewards, policy and PPO on one CUDA stream, so no training data passes through the CPU.
 One consumer GPU is enough for real multi-agent experiments.
 
@@ -22,6 +22,8 @@ One consumer GPU is enough for real multi-agent experiments.
 - **Hackable:** observations, actions, rewards and start situations are plain PyTorch on batched tensors. Swap any of them.
 - **Into the game:** export a trained agent as a bot for [RLBot v5](docs/rlbot.md).
 
+Up to version 2.0.0 the project was called Bathysphere. [Switching](docs/getting-started.md#coming-from-bathysphere) takes a few replacements.
+
 **[Documentation](docs/README.md):** [getting started](docs/getting-started.md), [simulator](docs/simulator.md),
 [training](docs/training.md), [in the real game](docs/rlbot.md), [several GPUs](docs/multi-gpu.md)
 
@@ -34,21 +36,21 @@ Linux gcc or clang.
 **1. Get the arena collision meshes.** They are game data and not included. Dump them from your own copy of the game with
 [RLArenaCollisionDumper](https://github.com/ZealanL/RLArenaCollisionDumper); you need `collision_meshes/soccar/mesh_*.cmf`.
 
-**2. Build and install.** If there is a wheel for your system in the [releases](https://github.com/NotFabii/Bathysphere/releases),
+**2. Build and install.** If there is a wheel for your system in the [releases](https://github.com/NotFabii/EclipseRL/releases),
 install that with `pip` instead: it needs no CUDA Toolkit and no build tools.
 
 ```powershell
 # Windows
-git clone https://github.com/NotFabii/Bathysphere
-cd Bathysphere
+git clone https://github.com/NotFabii/EclipseRL
+cd EclipseRL
 .\build.ps1 -Fmad
 pip install -e .
 ```
 ```bash
 # Linux
-git clone https://github.com/NotFabii/Bathysphere
-cd Bathysphere
-bash build.sh -DBSIM_FMAD=ON
+git clone https://github.com/NotFabii/EclipseRL
+cd EclipseRL
+bash build.sh -DESIM_FMAD=ON
 pip install -e .
 ```
 
@@ -70,7 +72,7 @@ Coming from version 1? Build the library again, see [Changes in version 2](#chan
 <details>
 <summary>More build options</summary>
 
-`-Fmad` / `-DBSIM_FMAD=ON` allows fused multiply-add. It is faster, but results are then no longer bit-identical between
+`-Fmad` / `-DESIM_FMAD=ON` allows fused multiply-add. It is faster, but results are then no longer bit-identical between
 builds. By default the library is built only for the GPU in your machine.
 
 ```powershell
@@ -81,14 +83,14 @@ builds. By default the library is built only for the GPU in your machine.
 bash build.sh -DCMAKE_CUDA_ARCHITECTURES="75;86;89;90;100;120"
 ```
 
-The library is written to `bathysphere/lib/`.
+The library is written to `eclipse_rl/lib/`.
 </details>
 
 ## Use the simulator on its own
 
 ```python
 import torch
-from bathysphere import Sim
+from eclipse_rl import Sim
 
 sim = Sim("path/to/collision_meshes", n_sims=4096, n_cars=2, tick_skip=8, body="octane")
 state = sim.reset()                                  # random kickoffs
@@ -123,7 +125,7 @@ With `step()`, a match with a goal starts its next kickoff inside the same step.
 `Env` turns the simulator into a self-play environment. Pass your own parts to replace the defaults:
 
 ```python
-from bathysphere import Env, PPO, PPOConfig
+from eclipse_rl import Env, PPO, PPOConfig
 
 def my_reward(state, goal):                          # returns [n_sims, n_cars]
     return state.touched
@@ -154,7 +156,7 @@ not depend on the number of matches then.
 ## Several GPUs and clusters
 
 Start the same script with `torchrun`, one process per GPU. `torchrun` does not work on Windows; use
-`python -m bathysphere.launch` there:
+`python -m eclipse_rl.launch` there:
 
 ```bash
 # one machine with 4 GPUs
@@ -164,7 +166,7 @@ torchrun --standalone --nproc_per_node=4 examples/train.py --meshes path/to/coll
 torchrun --nnodes=2 --node_rank=0 --nproc_per_node=8 --master_addr=<address of the first machine> --master_port=29500 examples/train.py ...
 
 # the same on Windows
-python -m bathysphere.launch --gpus 4 examples/train.py ...
+python -m eclipse_rl.launch --gpus 4 examples/train.py ...
 ```
 
 Every GPU simulates its own matches; only gradients and a few statistics travel between them. `--sims`, `--batch` and
@@ -187,7 +189,7 @@ Measure your own GPU with `python tools/benchmark.py --meshes path/to/collision_
 
 **Compared with [RocketGPU](https://github.com/thecosmicskye/RocketGPU)** (CUDA), both on the same RTX 5060 Ti, measured with version 1:
 
-| Mode, arenas | Bathysphere | RocketGPU | Speedup |
+| Mode, arenas | EclipseRL | RocketGPU | Speedup |
 |---|---:|---:|---:|
 | 1v1, 8,192 | 16.39M ticks/s | 8.56M ticks/s | **1.9x** |
 | 2v2, 8,192 | 10.54M ticks/s | 4.44M ticks/s | **2.4x** |
@@ -210,7 +212,7 @@ Smaller minibatches cost no speed: 1,051k with 16,384 (version 1: about 520k) an
 **Compared with [GoofPPO](https://github.com/Animentors/GoofPPO) 1.0**, a trainer in Rust with physics on the CPU. Both on the same PC
 (RTX 4060, Ryzen 5 5500, Windows 11), 1v1 training in agent steps per second:
 
-| Cars | Bathysphere | GoofPPO | Speedup |
+| Cars | EclipseRL | GoofPPO | Speedup |
 |---:|---:|---:|---:|
 | 2,048 | 423k | 322k | **1.3x** |
 | 4,096 | 516k | 334k | **1.5x** |
@@ -222,8 +224,8 @@ Smaller minibatches cost no speed: 1,051k with 16,384 (version 1: about 520k) an
 
 - Same for both: shared 512 x 3, policy and critic 512 x 2 each, ReLU, no normalization, 131,072 steps per update, 2 epochs,
   minibatch 16,384, Adam, learning rate 3e-4, `tick_skip = 8`, self-play, kickoffs only, 150 s time limit. This network is
-  larger than Bathysphere's default.
-- The trainers ran in turns: two runs of Bathysphere and three of GoofPPO, each the median of 25 updates. GoofPPO was measured with
+  larger than EclipseRL's default.
+- The trainers ran in turns: two runs of EclipseRL and three of GoofPPO, each the median of 25 updates. GoofPPO was measured with
   its own `bench`, after it had tuned itself to this PC, and with `play_ahead` on.
 - Not the same: observations (GoofPPO's bot sees more, which costs it some speed), rewards and physics.
 - GoofPPO depends on the CPU. On its author's laptop (Ryzen 7 7445HS, RTX 4050) it reports 403k to 422k.
@@ -242,11 +244,11 @@ last speedup of the physics):
 
 ## Accuracy
 
-Bathysphere is measured against recordings of the real game: 306 scenes at 120 Hz. The simulator gets the first tick and the
+EclipseRL is measured against recordings of the real game: 306 scenes at 120 Hz. The simulator gets the first tick and the
 controls, the rest is its own prediction. Distance to the game after 1 second, median over the scenes, in Unreal units (a car
 is about 118 uu long):
 
-| Scenes | Bathysphere | RocketSim 2.2.1 |
+| Scenes | EclipseRL | RocketSim 2.2.1 |
 |---|---:|---:|
 | Driving, jumps, flips, landing | 0.08 | 3.33 |
 | Car and ball | 0.29 | 1.13 |
@@ -259,7 +261,7 @@ Contacts multiply small differences, so single scenes drift further apart, most 
 were found with the same recordings. [Accuracy](docs/accuracy.md) has the spread, what was learned about the game and the known
 differences. `tests/test_accuracy.py` replays the recordings on your GPU.
 
-Bathysphere started as a CUDA port of [RocketSim](https://github.com/ZealanL/RocketSim) and took over mechanics and constants
+EclipseRL started as a CUDA port of [RocketSim](https://github.com/ZealanL/RocketSim) and took over mechanics and constants
 documented in RocketGPU, such as wheel contacts with the ball, which make flip resets work. All six hitboxes have their own
 wheels, inertia and steering curves.
 
@@ -267,8 +269,8 @@ wheels, inertia and steering curves.
 
 ## Used for training at scale
 
-Bathysphere is the training simulator of a private competitive agent that plays 1v1, 2v2 and 3v3 with one network. The run
-started from random weights on another simulator, moved to Bathysphere at 98 billion agent steps and did the following
+EclipseRL is the training simulator of a private competitive agent that plays 1v1, 2v2 and 3v3 with one network. The run
+started from random weights on another simulator, moved to EclipseRL at 98 billion agent steps and did the following
 274 billion here, on one rented GPU at a time (RTX 5090, later H200).
 
 ![Share of goals against Necto and Nexto over 372 billion agent steps](docs/media/learning_curve.svg)
@@ -299,11 +301,11 @@ reads statistics back to the CPU only a few times per iteration, never per step.
 recorded as CUDA graphs too and replayed, so the GPU does not wait for Python.
 
 ```
-bathysphere/   Python package: simulator binding, environment, PPO, multi-GPU
+eclipse_rl/    Python package: simulator binding, environment, PPO, multi-GPU
 sim/           CUDA physics core and C interface
 examples/      train.py, render.py
 tools/         benchmark.py, evaluate.py (Elo of checkpoints), export_rlbot.py, parity harness against RocketSim
-tests/         pytest; set BATHYSPHERE_MESHES to the mesh folder to include the simulator tests
+tests/         pytest; set ECLIPSE_MESHES to the mesh folder to include the simulator tests
 ```
 
 ## Changes in version 2

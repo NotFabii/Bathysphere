@@ -1,4 +1,4 @@
-// Bathysphere sim – box against box (car against car): port of btBoxBoxDetector (dBoxBox2) from Bullet 3.24.
+// EclipseRL sim – box against box (car against car): port of btBoxBoxDetector (dBoxBox2) from Bullet 3.24.
 //
 // ORIGIN AND LICENCE
 //  Close port of BulletCollision/CollisionDispatch/btBoxBoxDetector.cpp in RocketSim's Bullet 3.24
@@ -35,7 +35,7 @@
 #pragma once
 #include "vmath.cuh"
 
-namespace bsim {
+namespace esim {
 namespace bb {
 
 constexpr float BB_EPS = 1.192092896e-07f;     // SIMD_EPSILON
@@ -44,14 +44,14 @@ constexpr float BB_INF = 3.402823466e+38f;     // dInfinity = FLT_MAX
 constexpr float M__PI = 3.14159265f;
 
 // btBoxBoxDetector.cpp: dDOTpq and variants
-BSIM_HD float dDOTpq(const float* a, const float* b, int p, int q) { return a[0] * b[0] + a[p] * b[q] + a[2 * p] * b[2 * q]; }
-BSIM_HD float dDOT(const float* a, const float* b) { return dDOTpq(a, b, 1, 1); }
-BSIM_HD float dDOT44(const float* a, const float* b) { return dDOTpq(a, b, 4, 4); }
-BSIM_HD float dDOT41(const float* a, const float* b) { return dDOTpq(a, b, 4, 1); }
-BSIM_HD float dDOT14(const float* a, const float* b) { return dDOTpq(a, b, 1, 4); }
+ESIM_HD float dDOTpq(const float* a, const float* b, int p, int q) { return a[0] * b[0] + a[p] * b[q] + a[2 * p] * b[2 * q]; }
+ESIM_HD float dDOT(const float* a, const float* b) { return dDOTpq(a, b, 1, 1); }
+ESIM_HD float dDOT44(const float* a, const float* b) { return dDOTpq(a, b, 4, 4); }
+ESIM_HD float dDOT41(const float* a, const float* b) { return dDOTpq(a, b, 4, 1); }
+ESIM_HD float dDOT14(const float* a, const float* b) { return dDOTpq(a, b, 1, 4); }
 
 // btBoxBoxDetector.cpp: dLineClosestApproach
-BSIM_HD void dLineClosestApproach(const float* pa, const float* ua, const float* pb, const float* ub, float* alpha, float* beta)
+ESIM_HD void dLineClosestApproach(const float* pa, const float* ua, const float* pb, const float* ub, float* alpha, float* beta)
 {
     float p[3];
     p[0] = pb[0] - pa[0];
@@ -72,7 +72,7 @@ BSIM_HD void dLineClosestApproach(const float* pa, const float* ua, const float*
 }
 
 // btBoxBoxDetector.cpp: intersectRectQuad2
-BSIM_HD int intersectRectQuad2(float h[2], float p[8], float ret[16])
+ESIM_HD int intersectRectQuad2(float h[2], float p[8], float ret[16])
 {
     int nq = 4, nr = 0;
     float buffer[16];
@@ -120,7 +120,7 @@ done:
 }
 
 // btBoxBoxDetector.cpp: cullPoints2
-BSIM_HD void cullPoints2(int n, float p[], int m, int i0, int iret[])
+ESIM_HD void cullPoints2(int n, float p[], int m, int i0, int iret[])
 {
     int i, j;
     float a, cx, cy, q;
@@ -181,7 +181,7 @@ struct Out {
     V3* p;
     float* d;
     int count;
-    BSIM_HD void add(const float* normal, const float* pt, float depth)
+    ESIM_HD void add(const float* normal, const float* pt, float depth)
     {
         if (count < 4) {
             n[count] = {-normal[0], -normal[1], -normal[2]};
@@ -193,7 +193,7 @@ struct Out {
 };
 
 // btBoxBoxDetector.cpp: dBoxBox2 (maxc = 4)
-BSIM_HD int dBoxBox2(const float* p1, const float* R1, const float* side1, const float* p2, const float* R2,
+ESIM_HD int dBoxBox2(const float* p1, const float* R1, const float* side1, const float* p2, const float* R2,
                    const float* side2, float* normal, float* depth, int maxc, Out& output)
 {
     const float fudge_factor = 1.05f;
@@ -236,7 +236,7 @@ BSIM_HD int dBoxBox2(const float* p1, const float* R1, const float* side1, const
     Q32 = fabsf(R32);
     Q33 = fabsf(R33);
 
-#define BSIM_BB_TST(expr1, expr2, norm, cc) \
+#define ESIM_BB_TST(expr1, expr2, norm, cc) \
     s2 = fabsf(expr1) - (expr2);           \
     if (s2 > 0) return 0;                  \
     if (s2 > s) {                          \
@@ -250,16 +250,16 @@ BSIM_HD int dBoxBox2(const float* p1, const float* R1, const float* side1, const
     invert_normal = 0;
     code = 0;
 
-    BSIM_BB_TST(pp[0], (A[0] + B[0] * Q11 + B[1] * Q12 + B[2] * Q13), R1 + 0, 1);
-    BSIM_BB_TST(pp[1], (A[1] + B[0] * Q21 + B[1] * Q22 + B[2] * Q23), R1 + 1, 2);
-    BSIM_BB_TST(pp[2], (A[2] + B[0] * Q31 + B[1] * Q32 + B[2] * Q33), R1 + 2, 3);
+    ESIM_BB_TST(pp[0], (A[0] + B[0] * Q11 + B[1] * Q12 + B[2] * Q13), R1 + 0, 1);
+    ESIM_BB_TST(pp[1], (A[1] + B[0] * Q21 + B[1] * Q22 + B[2] * Q23), R1 + 1, 2);
+    ESIM_BB_TST(pp[2], (A[2] + B[0] * Q31 + B[1] * Q32 + B[2] * Q33), R1 + 2, 3);
 
-    BSIM_BB_TST(dDOT41(R2 + 0, p), (A[0] * Q11 + A[1] * Q21 + A[2] * Q31 + B[0]), R2 + 0, 4);
-    BSIM_BB_TST(dDOT41(R2 + 1, p), (A[0] * Q12 + A[1] * Q22 + A[2] * Q32 + B[1]), R2 + 1, 5);
-    BSIM_BB_TST(dDOT41(R2 + 2, p), (A[0] * Q13 + A[1] * Q23 + A[2] * Q33 + B[2]), R2 + 2, 6);
-#undef BSIM_BB_TST
+    ESIM_BB_TST(dDOT41(R2 + 0, p), (A[0] * Q11 + A[1] * Q21 + A[2] * Q31 + B[0]), R2 + 0, 4);
+    ESIM_BB_TST(dDOT41(R2 + 1, p), (A[0] * Q12 + A[1] * Q22 + A[2] * Q32 + B[1]), R2 + 1, 5);
+    ESIM_BB_TST(dDOT41(R2 + 2, p), (A[0] * Q13 + A[1] * Q23 + A[2] * Q33 + B[2]), R2 + 2, 6);
+#undef ESIM_BB_TST
 
-#define BSIM_BB_TST(expr1, expr2, n1, n2, n3, cc)          \
+#define ESIM_BB_TST(expr1, expr2, n1, n2, n3, cc)          \
     s2 = fabsf(expr1) - (expr2);                         \
     if (s2 > BB_EPS) return 0;                           \
     l = sqrtf((n1) * (n1) + (n2) * (n2) + (n3) * (n3));  \
@@ -287,18 +287,18 @@ BSIM_HD int dBoxBox2(const float* p1, const float* R1, const float* side1, const
     Q32 += fudge2;
     Q33 += fudge2;
 
-    BSIM_BB_TST(pp[2] * R21 - pp[1] * R31, (A[1] * Q31 + A[2] * Q21 + B[1] * Q13 + B[2] * Q12), 0, -R31, R21, 7);
-    BSIM_BB_TST(pp[2] * R22 - pp[1] * R32, (A[1] * Q32 + A[2] * Q22 + B[0] * Q13 + B[2] * Q11), 0, -R32, R22, 8);
-    BSIM_BB_TST(pp[2] * R23 - pp[1] * R33, (A[1] * Q33 + A[2] * Q23 + B[0] * Q12 + B[1] * Q11), 0, -R33, R23, 9);
+    ESIM_BB_TST(pp[2] * R21 - pp[1] * R31, (A[1] * Q31 + A[2] * Q21 + B[1] * Q13 + B[2] * Q12), 0, -R31, R21, 7);
+    ESIM_BB_TST(pp[2] * R22 - pp[1] * R32, (A[1] * Q32 + A[2] * Q22 + B[0] * Q13 + B[2] * Q11), 0, -R32, R22, 8);
+    ESIM_BB_TST(pp[2] * R23 - pp[1] * R33, (A[1] * Q33 + A[2] * Q23 + B[0] * Q12 + B[1] * Q11), 0, -R33, R23, 9);
 
-    BSIM_BB_TST(pp[0] * R31 - pp[2] * R11, (A[0] * Q31 + A[2] * Q11 + B[1] * Q23 + B[2] * Q22), R31, 0, -R11, 10);
-    BSIM_BB_TST(pp[0] * R32 - pp[2] * R12, (A[0] * Q32 + A[2] * Q12 + B[0] * Q23 + B[2] * Q21), R32, 0, -R12, 11);
-    BSIM_BB_TST(pp[0] * R33 - pp[2] * R13, (A[0] * Q33 + A[2] * Q13 + B[0] * Q22 + B[1] * Q21), R33, 0, -R13, 12);
+    ESIM_BB_TST(pp[0] * R31 - pp[2] * R11, (A[0] * Q31 + A[2] * Q11 + B[1] * Q23 + B[2] * Q22), R31, 0, -R11, 10);
+    ESIM_BB_TST(pp[0] * R32 - pp[2] * R12, (A[0] * Q32 + A[2] * Q12 + B[0] * Q23 + B[2] * Q21), R32, 0, -R12, 11);
+    ESIM_BB_TST(pp[0] * R33 - pp[2] * R13, (A[0] * Q33 + A[2] * Q13 + B[0] * Q22 + B[1] * Q21), R33, 0, -R13, 12);
 
-    BSIM_BB_TST(pp[1] * R11 - pp[0] * R21, (A[0] * Q21 + A[1] * Q11 + B[1] * Q33 + B[2] * Q32), -R21, R11, 0, 13);
-    BSIM_BB_TST(pp[1] * R12 - pp[0] * R22, (A[0] * Q22 + A[1] * Q12 + B[0] * Q33 + B[2] * Q31), -R22, R12, 0, 14);
-    BSIM_BB_TST(pp[1] * R13 - pp[0] * R23, (A[0] * Q23 + A[1] * Q13 + B[0] * Q32 + B[1] * Q31), -R23, R13, 0, 15);
-#undef BSIM_BB_TST
+    ESIM_BB_TST(pp[1] * R11 - pp[0] * R21, (A[0] * Q21 + A[1] * Q11 + B[1] * Q33 + B[2] * Q32), -R21, R11, 0, 13);
+    ESIM_BB_TST(pp[1] * R12 - pp[0] * R22, (A[0] * Q22 + A[1] * Q12 + B[0] * Q33 + B[2] * Q31), -R22, R12, 0, 14);
+    ESIM_BB_TST(pp[1] * R13 - pp[0] * R23, (A[0] * Q23 + A[1] * Q13 + B[0] * Q32 + B[1] * Q31), -R23, R13, 0, 15);
+#undef ESIM_BB_TST
 
     if (!code) return 0;
 
@@ -490,7 +490,7 @@ BSIM_HD int dBoxBox2(const float* p1, const float* R1, const float* side1, const
 } // namespace bb
 
 // btBoxBoxDetector::getClosestPoints. he = getHalfExtentsWithMargin(). See the file header.
-BSIM_HD_NOINLINE int boxBoxContacts(const M3& R0, V3 o0, V3 he0, const M3& R1, V3 o1, V3 he1, float maxDist2,
+ESIM_HD_NOINLINE int boxBoxContacts(const M3& R0, V3 o0, V3 he0, const M3& R1, V3 o1, V3 he1, float maxDist2,
                                     V3 normalOnB[4], V3 pointOnB[4], float depth[4])
 {
     (void)maxDist2;
@@ -512,4 +512,4 @@ BSIM_HD_NOINLINE int boxBoxContacts(const M3& R0, V3 o0, V3 he0, const M3& R1, V
     return out.count;
 }
 
-} // namespace bsim
+} // namespace esim

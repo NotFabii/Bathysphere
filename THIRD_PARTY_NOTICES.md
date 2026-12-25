@@ -1,6 +1,6 @@
 # Third-party notices
 
-Bathysphere's simulator is an independent CUDA implementation. It contains no code copied verbatim from the projects
+EclipseRL's simulator is an independent CUDA implementation. It contains no code copied verbatim from the projects
 below, but it reproduces their behaviour closely, and several routines are close ports. Each affected source file
 says so in its header.
 
@@ -67,7 +67,7 @@ subject to the following restrictions:
 
 ## RLGym
 
-`LookupTableAction` in `bathysphere/env.py` uses the same 90-entry action table layout as RLGym's
+`LookupTableAction` in `eclipse_rl/env.py` uses the same 90-entry action table layout as RLGym's
 `LookupTableAction` (written independently from its description). https://github.com/lucas-emery/rocket-league-gym
 
 ## Rocket League collision meshes

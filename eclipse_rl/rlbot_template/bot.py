@@ -1,4 +1,4 @@
-"""RLBot v5 bot with an agent trained in Bathysphere (https://github.com/NotFabii/Bathysphere)."""
+"""RLBot v5 bot with an agent trained in EclipseRL (https://github.com/NotFabii/EclipseRL)."""
 import os
 
 from agent import Agent
@@ -8,7 +8,7 @@ from rlbot.managers import Bot
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-class BathysphereBot(Bot):
+class EclipseBot(Bot):
     def initialize(self):
         self.agent = Agent(HERE)
         self.agent.set_field(self.field_info)
@@ -25,4 +25,4 @@ class BathysphereBot(Bot):
 if __name__ == "__main__":
     import json
     with open(os.path.join(HERE, "agent.json"), encoding="utf-8") as f:
-        BathysphereBot(json.load(f)["agent_id"]).run(wants_match_communications=False, wants_ball_predictions=False)
+        EclipseBot(json.load(f)["agent_id"]).run(wants_match_communications=False, wants_ball_predictions=False)

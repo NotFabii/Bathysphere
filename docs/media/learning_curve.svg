@@ -8,7 +8,7 @@ text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
 </style>
 <rect class="bg" width="840" height="380" rx="8"/>
 <text class="t" x="18" y="28">Share of goals scored against known community bots</text>
-<text class="s" x="18" y="47">Mean of 1v1, 2v2 and 3v3, each pooled over 5 evaluations. Evaluated in RocketSim, not in Bathysphere.</text>
+<text class="s" x="18" y="47">Mean of 1v1, 2v2 and 3v3, each pooled over 5 evaluations. Evaluated in RocketSim, not in EclipseRL.</text>
 <line class="g" x1="52" x2="730" y1="332.0" y2="332.0"/><text class="s" x="44" y="336.0" text-anchor="end">0%</text>
 <line class="g" x1="52" x2="730" y1="265.0" y2="265.0"/><text class="s" x="44" y="269.0" text-anchor="end">25%</text>
 <line class="g" x1="52" x2="730" y1="198.0" y2="198.0"/><text class="s" x="44" y="202.0" text-anchor="end">50%</text>
@@ -21,7 +21,7 @@ text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
 <text class="s" x="549.2" y="352" text-anchor="middle">300B</text>
 <text class="s" x="662.2" y="352" text-anchor="middle">350B</text>
 <text class="s" x="391" y="372" text-anchor="middle">agent steps</text>
-<line class="r" x1="93.4" x2="93.4" y1="64" y2="332"/><text class="s" x="100.4" y="76">training moves to Bathysphere</text>
+<line class="r" x1="93.4" x2="93.4" y1="64" y2="332"/><text class="s" x="100.4" y="76">training moves to EclipseRL</text>
 <polyline class="l1" points="68.6,300.0 75.6,298.2 82.6,294.2 89.6,291.0 96.6,295.1 103.6,299.2 110.6,296.2 117.5,298.4 124.5,296.9 131.5,290.4 143.3,283.5 157.3,276.3 171.3,264.0 185.3,256.9 199.3,246.3 213.3,234.6 227.3,231.6 241.3,224.2 255.3,213.6 269.6,204.6 282.9,197.5 296.3,179.6 309.6,169.9 322.9,157.9 336.2,145.0 349.6,133.2 362.9,128.6 376.2,125.3 389.6,124.5 402.9,123.3 416.2,127.9 429.6,140.5 442.9,145.8 456.2,138.3 469.5,145.7 483.9,147.3 497.2,146.3 510.5,146.7 523.9,159.3 537.5,151.7 550.9,150.5 564.2,137.8 578.5,140.9 591.8,137.3 605.2,133.8 618.5,135.8 631.8,139.9 645.2,130.4 658.5,118.7"/><circle class="d1" cx="658.5" cy="118.7" r="4.5"/><text class="p" x="669.5" y="122.7">Necto 80%</text>
 <polyline class="l2" points="68.6,320.9 75.6,323.5 82.6,323.8 89.6,323.2 96.6,322.9 103.6,321.7 110.6,319.6 117.5,317.5 124.5,318.9 131.5,317.7 143.3,317.6 157.3,315.4 171.3,315.8 185.3,313.2 199.3,310.8 213.3,308.4 227.3,308.4 241.3,307.0 255.3,305.7 269.6,302.3 282.9,298.9 296.3,299.0 309.6,298.6 322.9,294.4 336.2,293.2 349.6,291.7 362.9,288.3 376.2,285.2 389.6,282.8 402.9,278.1 416.2,276.2 429.6,273.4 442.9,268.3 456.2,261.8 469.5,263.2 483.9,262.2 497.2,255.0 510.5,254.8 523.9,258.7 537.5,254.1 550.9,251.1 564.2,249.0 578.5,244.1 591.8,237.1 605.2,232.6 618.5,230.3 631.8,230.7 645.2,226.0 658.5,223.8 671.8,224.8 685.2,217.4 698.5,215.8 711.8,208.7"/><circle class="d2" cx="711.8" cy="208.7" r="4.5"/><text class="p" x="722.8" y="212.7">Nexto 46%</text>
 </svg>

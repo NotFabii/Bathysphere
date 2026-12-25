@@ -5,7 +5,7 @@ agent `a` is car `a % n_cars` of match `a // n_cars`.
 
 ```python
 import torch
-from bathysphere import DefaultReward, Env, PPO, PPOConfig
+from eclipse_rl import DefaultReward, Env, PPO, PPOConfig
 
 MESHES = "path/to/collision_meshes"
 env = Env(MESHES, n_sims=512, team_size=1)
@@ -103,7 +103,7 @@ If every match starts with a kickoff, the agent only sees aerials, wall plays or
 the matches start in the middle of such a situation instead:
 
 ```python
-from bathysphere import Starts
+from eclipse_rl import Starts
 
 env = Env(MESHES, n_sims=512, team_size=1, starts=Starts(air=0.2, wall=0.1, shot=0.1))      # the other 60%: kickoffs
 env.reset()
@@ -218,7 +218,7 @@ anything else. `--resume` continues the file. With `--tensorboard` (`pip install
 `tensorboard --logdir runs`. In your own scripts:
 
 ```python
-from bathysphere import TrainLog
+from eclipse_rl import TrainLog
 
 log = TrainLog("runs/mine")
 for _ in range(3):
@@ -235,7 +235,7 @@ An agent that only meets itself can forget how to beat its former self. With a p
 against snapshots from earlier in the training:
 
 ```python
-from bathysphere import OpponentPool
+from eclipse_rl import OpponentPool
 
 env = Env(MESHES, n_sims=512, team_size=1)
 ppo = PPO([env], PPOConfig(batch_size=8192, minibatch_size=8192), opponents=OpponentPool(fraction=0.2))
@@ -260,7 +260,7 @@ a won game, so the numbers cannot be compared with ratings from elsewhere.
 With your own observations or actions, build the players yourself:
 
 ```python
-from bathysphere import elo, play
+from eclipse_rl import elo, play
 
 old = ppo.opponents.net
 goals_new, goals_old = play(env, ppo.net, old, seconds=10)
@@ -272,7 +272,7 @@ ratings, errors = elo([[0, goals_old], [goals_new, 0]])
 `ppo.save(path)` and `ppo.load(path)` store network, optimizer, reward scale and step count. To use only the policy:
 
 ```python
-from bathysphere.ppo import ActorCritic
+from eclipse_rl.ppo import ActorCritic
 
 ppo.save("ckpt.pt")
 ck = torch.load("ckpt.pt")

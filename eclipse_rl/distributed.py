@@ -1,11 +1,11 @@
 """Training on several GPUs, in one machine or in a cluster.
 
-One process per GPU, started by torchrun or bathysphere.launch. Every process simulates its own matches; the learner
+One process per GPU, started by torchrun or eclipse_rl.launch. Every process simulates its own matches; the learner
 averages gradients and statistics, so all processes hold the same network at any time. In a normal start everything here
 does nothing.
 
     torchrun --standalone --nproc_per_node=4 examples/train.py ...          # Linux
-    python -m bathysphere.launch --gpus 4 examples/train.py ...             # Windows (and Linux)
+    python -m eclipse_rl.launch --gpus 4 examples/train.py ...             # Windows (and Linux)
 """
 from __future__ import annotations
 
@@ -78,13 +78,13 @@ def init_distributed(backend: str | None = None) -> Distributed:
     """Call once at the start, before creating any Env. Selects the GPU of this process.
 
     backend: 'nccl' (default on Linux) or 'gloo' (default on Windows, where NCCL does not exist; slower). The environment
-    variable BATHYSPHERE_BACKEND overrides the default. With gloo several processes may share one GPU, for tests.
+    variable ECLIPSE_BACKEND overrides the default. With gloo several processes may share one GPU, for tests.
     """
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
     if world_size <= 1:
         return Distributed()
     rank, local_rank = int(os.environ["RANK"]), int(os.environ.get("LOCAL_RANK", "0"))
-    backend = backend or os.environ.get("BATHYSPHERE_BACKEND") or ("gloo" if os.name == "nt" else "nccl")
+    backend = backend or os.environ.get("ECLIPSE_BACKEND") or ("gloo" if os.name == "nt" else "nccl")
     n_gpus = torch.cuda.device_count()
     if n_gpus:
         if local_rank >= n_gpus and backend != "gloo":

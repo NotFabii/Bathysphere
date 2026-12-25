@@ -3,8 +3,8 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "bathysphere-sim"
-version = "2.0.0"
+name = "eclipse-rl"
+version = "2.1.0"
 description = "GPU-native Rocket League simulator with a PPO learner that never leaves the GPU"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,10 +21,10 @@ tensorboard = ["tensorboard"]
 test = ["pytest", "numpy"]
 
 [project.urls]
-Repository = "https://github.com/NotFabii/Bathysphere"
+Repository = "https://github.com/NotFabii/EclipseRL"
 
 [tool.setuptools]
-packages = ["bathysphere"]
+packages = ["eclipse_rl"]
 
 [tool.setuptools.package-data]
-bathysphere = ["lib/*.dll", "lib/*.so", "rlbot_template/*"]
+eclipse_rl = ["lib/*.dll", "lib/*.so", "rlbot_template/*"]

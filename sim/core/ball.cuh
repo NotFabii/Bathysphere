@@ -1,11 +1,11 @@
-// Bathysphere sim – ball (original code, written by Claude).
+// EclipseRL sim – ball (original code, written by Claude).
 // Reproduced behaviour: RocketSim v2.2.1 ball + Bullet 3.24 sequential impulse solver as shipped in RocketSim
 // (ball–world contacts are averaged into one contact, "m_isSpecial"). RocketSim: MIT, (c) Zealan;
 // Bullet: zlib, (c) Erwin Coumans. The solver formulas (restitution curve, row solve with clamping) follow Bullet.
 #pragma once
 #include "contact.cuh"
 
-namespace bsim {
+namespace esim {
 
 struct BallState {
     V3 pos, vel, ang;      // BT, BT/s, rad/s
@@ -23,7 +23,7 @@ constexpr float BALL_INV_I = 1.f / (0.4f * BALL_MASS_BT * BALL_R_BT * BALL_R_BT)
 constexpr float BALL_CONTACT_THR = CONTACT_BREAKING_FRAC * (BALL_R_BT + 0.08f);
 
 // Bullet btPlaneSpace1: two tangents to n
-BSIM_HD void planeSpace(V3 n, V3& p, V3& q)
+ESIM_HD void planeSpace(V3 n, V3& p, V3& q)
 {
     if (fabsf(n.z) > 0.70710678f) {
         const float a = n.y * n.y + n.z * n.z, k = 1.f / sqrtf(a);
@@ -42,7 +42,7 @@ struct Row1 {
     float jacInv, rhs, applied, lo, hi;
 };
 
-BSIM_HD void rowSetup(Row1& row, V3 n, V3 rel, float invMass, float invI)
+ESIM_HD void rowSetup(Row1& row, V3 n, V3 rel, float invMass, float invI)
 {
     row.n = n;
     row.rxn = cross(rel, n);
@@ -53,7 +53,7 @@ BSIM_HD void rowSetup(Row1& row, V3 n, V3 rel, float invMass, float invI)
 }
 
 // one Gauss-Seidel solve of a row; dLin/dAng = accumulated velocity change
-BSIM_HD void rowSolve(Row1& row, float invMass, V3& dLin, V3& dAng)
+ESIM_HD void rowSolve(Row1& row, float invMass, V3& dLin, V3& dAng)
 {
     float d = row.rhs;
     d -= (dot(row.n, dLin) + dot(row.rxn, dAng)) * row.jacInv;
@@ -70,7 +70,7 @@ constexpr int BALL_MAX_ROWS = BALL_MANIFOLDS * MANIFOLD_POINTS + 1;
 // Ball–world contact (RocketSim "m_isSpecial"): all manifold points are averaged into one contact
 // (normal = sum/count, not normalized; lever arm = normal * -mean center–point distance). vExt = v + gravity impulse.
 // Returns false if there is no contact. nAvg/distAvg for the push row.
-BSIM_HD bool ballWorldRows(const BallState& b, const Manifold* man, V3 v, V3 vExt, V3 w, Row1& nr, Row1& fr, V3& nAvg, float& distAvg)
+ESIM_HD bool ballWorldRows(const BallState& b, const Manifold* man, V3 v, V3 vExt, V3 w, Row1& nr, Row1& fr, V3& nAvg, float& distAvg)
 {
     int count = 0;
     V3 nSum = zero3();
@@ -113,7 +113,7 @@ BSIM_HD bool ballWorldRows(const BallState& b, const Manifold* man, V3 v, V3 vEx
 // Split impulse (Bullet resolveSplitPenetrationImpulse): all original contact points (penetration -> push,
 // otherwise rhs 0) followed by the averaged row (rhs 0), 10 Gauss-Seidel iterations, lower limit 0.
 // Result: push and turn velocity.
-BSIM_HD void ballPush(const BallState& b, const Manifold* man, bool haveAvg, V3 nAvg, float distAvg, V3& push, V3& turn)
+ESIM_HD void ballPush(const BallState& b, const Manifold* man, bool haveAvg, V3 nAvg, float distAvg, V3& push, V3& turn)
 {
     push = zero3(); turn = zero3();
     Row1 rows[BALL_MAX_ROWS];
@@ -141,7 +141,7 @@ BSIM_HD void ballPush(const BallState& b, const Manifold* man, bool haveAvg, V3 
 }
 
 // Ball-arena contact solve kept noinline so open-air ball ticks reserve zero manifold/row stack.
-BSIM_HD_NOINLINE void ballTickArenaContact(const ArenaView& A, BallState& b, V3 ext)
+ESIM_HD_NOINLINE void ballTickArenaContact(const ArenaView& A, BallState& b, V3 ext)
 {
     const V3 vExt = b.vel + ext;
     V3 dLin = zero3(), dAng = zero3();
@@ -176,7 +176,7 @@ BSIM_HD_NOINLINE void ballTickArenaContact(const ArenaView& A, BallState& b, V3 
 
 // Zero-stack exact ball tick when ball is guaranteed inside the mesh-free interior (open air OR flat floor z=0).
 // Mathematically identical to Bullet's 10-iteration solver on a single z=0 plane (normal and tangential rows decouple!).
-BSIM_HD void ballTickSafeInterior(BallState& b)
+ESIM_HD void ballTickSafeInterior(BallState& b)
 {
     b.sleeping = isZero(b.vel) && isZero(b.ang) && (b.pos.z <= (BALL_REST_Z + 1.f) * UU_TO_BT);
     if (b.sleeping) return;
@@ -223,7 +223,7 @@ BSIM_HD void ballTickSafeInterior(BallState& b)
 }
 
 // One ball tick without cars: zero-stack fast path in open air / flat floor, noinline contact solve near walls/corners.
-BSIM_HD void ballTickAlone(const ArenaView& A, BallState& b)
+ESIM_HD void ballTickAlone(const ArenaView& A, BallState& b)
 {
     if (inBallSafe(A, b.pos)) {
         ballTickSafeInterior(b);
@@ -237,7 +237,7 @@ BSIM_HD void ballTickAlone(const ArenaView& A, BallState& b)
 }
 
 // end of tick: velocity cache, clamping (RocketSim Ball::_FinishPhysicsTick)
-BSIM_HD void ballFinish(BallState& b)
+ESIM_HD void ballFinish(BallState& b)
 {
     if (!isZero(b.velCache)) { b.vel += b.velCache; b.velCache = zero3(); }
     const float vmax = BALL_MAX_SPEED * UU_TO_BT;
@@ -245,6 +245,6 @@ BSIM_HD void ballFinish(BallState& b)
     if (len2(b.ang) > BALL_MAX_ANG_SPEED * BALL_MAX_ANG_SPEED) b.ang = normalized(b.ang) * BALL_MAX_ANG_SPEED;
 }
 
-BSIM_HD bool ballScored(const BallState& b) { return fabsf(b.pos.y) * BT_TO_UU > GOAL_THRESHOLD_Y + BALL_RADIUS; }
+ESIM_HD bool ballScored(const BallState& b) { return fabsf(b.pos.y) * BT_TO_UU > GOAL_THRESHOLD_Y + BALL_RADIUS; }
 
-} // namespace bsim
+} // namespace esim

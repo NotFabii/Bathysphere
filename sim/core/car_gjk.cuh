@@ -1,4 +1,4 @@
-// Bathysphere sim – GJK/EPA (btGjkPairDetector + btGjkEpaPenetrationDepthSolver) for box, triangle and sphere:
+// EclipseRL sim – GJK/EPA (btGjkPairDetector + btGjkEpaPenetrationDepthSolver) for box, triangle and sphere:
 // car child box against arena triangle, against the ball (sphere) and against the child box of another car.
 //
 // ORIGIN AND LICENCE
@@ -51,7 +51,7 @@
 #pragma once
 #include "vmath.cuh"
 
-namespace bsim {
+namespace esim {
 namespace gjk {
 
 // ---------------- Constants (btScalar.h, btGjkPairDetector.cpp, btGjkEpa2.cpp, btVoronoiSimplexSolver.h) ----------------
@@ -75,30 +75,30 @@ constexpr unsigned short NIL = 0xFFFF;
 // Component-wise operations (+, -, *s, negation), dot ((x+y)+z), cross and mul/vmulM from vmath.cuh are already
 // bit-identical to the SSE paths (dot3 = (x+y)+z per row, v*M = (c0+c1)+c2, cross: products commutative).
 // btVector3 operator/(v, s) and operator/=(s): v * (1/s)
-BSIM_HD V3 vdiv(V3 v, float s) { return v * (1.f / s); }
+ESIM_HD V3 vdiv(V3 v, float s) { return v * (1.f / s); }
 // btVector3::length2 / length
-BSIM_HD float l2(V3 v) { return dot(v, v); }
-BSIM_HD float ln(V3 v) { return sqrtf(dot(v, v)); }
+ESIM_HD float l2(V3 v) { return dot(v, v); }
+ESIM_HD float ln(V3 v) { return sqrtf(dot(v, v)); }
 // btVector3::operator== (SSE: all four lanes, w is always 0 here)
-BSIM_HD bool veq(V3 a, V3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+ESIM_HD bool veq(V3 a, V3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 // btVector3::maxAxis
-BSIM_HD int maxAxis(V3 v) { return v.x < v.y ? (v.y < v.z ? 2 : 1) : (v.x < v.z ? 2 : 0); }
+ESIM_HD int maxAxis(V3 v) { return v.x < v.y ? (v.y < v.z ? 2 : 1) : (v.x < v.z ? 2 : 0); }
 // btVector3::safeNormalize
-BSIM_HD V3 safeNormalize(V3 v)
+ESIM_HD V3 safeNormalize(V3 v)
 {
     const float q = l2(v);
     if (q >= SIMD_EPS * SIMD_EPS) return v * (1.f / sqrtf(q));
     return {1.f, 0.f, 0.f};
 }
 // btMax (LinearMath/btMinMax.h)
-BSIM_HD float bmax(float a, float b) { return a > b ? a : b; }
+ESIM_HD float bmax(float a, float b) { return a > b ? a : b; }
 // btMatrix3x3::transposeTimes (SSE): row i = (B0*A[0][i] + B1*A[1][i]) + B2*A[2][i]
-BSIM_HD M3 transposeTimes(const M3& a, const M3& b) { return {mulT(b, col0(a)), mulT(b, col1(a)), mulT(b, col2(a))}; }
+ESIM_HD M3 transposeTimes(const M3& a, const M3& b) { return {mulT(b, col0(a)), mulT(b, col1(a)), mulT(b, col2(a))}; }
 // btTransform::operator()(v): v.dot3(rows) + origin
-BSIM_HD V3 xform(const M3& m, V3 o, V3 v) { return mul(m, v) + o; }
-BSIM_HD V3 vabs(V3 v) { return {fabsf(v.x), fabsf(v.y), fabsf(v.z)}; }
-BSIM_HD float at(V3 v, int i) { return i == 0 ? v.x : (i == 1 ? v.y : v.z); }
-BSIM_HD void setAt(V3& v, int i, float s) { if (i == 0) v.x = s; else if (i == 1) v.y = s; else v.z = s; }
+ESIM_HD V3 xform(const M3& m, V3 o, V3 v) { return mul(m, v) + o; }
+ESIM_HD V3 vabs(V3 v) { return {fabsf(v.x), fabsf(v.y), fabsf(v.z)}; }
+ESIM_HD float at(V3 v, int i) { return i == 0 ? v.x : (i == 1 ? v.y : v.z); }
+ESIM_HD void setAt(V3& v, int i, float s) { if (i == 0) v.x = s; else if (i == 1) v.y = s; else v.z = s; }
 
 // ---------------- Shape description (replaces the virtual btConvexShape calls) ----------------
 enum { SHAPE_BOX = 0, SHAPE_TRIANGLE = 1, SHAPE_SPHERE = 2 };
@@ -110,22 +110,22 @@ struct GjkShape {
 };
 
 // btConvexShape::localGetSupportVertexWithoutMarginNonVirtual, BOX_SHAPE_PROXYTYPE (btFsels: a >= 0 ? b : c)
-BSIM_HD V3 boxSup(V3 h, V3 d) { return {d.x >= 0.f ? h.x : -h.x, d.y >= 0.f ? h.y : -h.y, d.z >= 0.f ? h.z : -h.z}; }
+ESIM_HD V3 boxSup(V3 h, V3 d) { return {d.x >= 0.f ? h.x : -h.x, d.y >= 0.f ? h.y : -h.y, d.z >= 0.f ? h.z : -h.z}; }
 // btConvexShape::localGetSupportVertexWithoutMarginNonVirtual, TRIANGLE_SHAPE_PROXYTYPE (dot3 + maxAxis)
-BSIM_HD V3 triSup(const V3* t, V3 d)
+ESIM_HD V3 triSup(const V3* t, V3 d)
 {
     const V3 dots = {dot(d, t[0]), dot(d, t[1]), dot(d, t[2])};
     return t[maxAxis(dots)];
 }
 // btConvexShape::localGetSupportVertexWithoutMarginNonVirtual (SPHERE_SHAPE_PROXYTYPE -> (0,0,0))
-BSIM_HD V3 supNoMargin(const GjkShape& s, V3 d)
+ESIM_HD V3 supNoMargin(const GjkShape& s, V3 d)
 {
     if (s.type == SHAPE_BOX) return boxSup(s.h, d);
     if (s.type == SHAPE_TRIANGLE) return triSup(s.t, d);
     return {0.f, 0.f, 0.f};
 }
 // btConvexShape::localGetSupportVertexNonVirtual: normalise direction (SSE rsqrt), add margin (getMarginNonVirtual)
-BSIM_HD V3 supMargin(const GjkShape& s, V3 d)
+ESIM_HD V3 supMargin(const GjkShape& s, V3 d)
 {
     V3 n = d;
     if (l2(n) < SIMD_EPS * SIMD_EPS) n = {-1.f, -1.f, -1.f};
@@ -142,18 +142,18 @@ struct MDiff {
     V3 o0;         //                             origin
     bool margin;   // EnableMargin
 };
-BSIM_HD V3 support0(const MDiff& m, V3 d) { return m.margin ? supMargin(*m.a, d) : supNoMargin(*m.a, d); }
-BSIM_HD V3 support1(const MDiff& m, V3 d)
+ESIM_HD V3 support0(const MDiff& m, V3 d) { return m.margin ? supMargin(*m.a, d) : supNoMargin(*m.a, d); }
+ESIM_HD V3 support1(const MDiff& m, V3 d)
 {
     const V3 dl = mul(m.toshape1, d);
     const V3 sp = m.margin ? supMargin(*m.b, dl) : supNoMargin(*m.b, dl);
     return xform(m.b0, m.o0, sp);
 }
-BSIM_HD V3 support(const MDiff& m, V3 d) { return support0(m, d) - support1(m, -d); }
-BSIM_HD V3 support(const MDiff& m, V3 d, unsigned index) { return index ? support1(m, d) : support0(m, d); }
+ESIM_HD V3 support(const MDiff& m, V3 d) { return support0(m, d) - support1(m, -d); }
+ESIM_HD V3 support(const MDiff& m, V3 d, unsigned index) { return index ? support1(m, d) : support0(m, d); }
 
 // btGjkEpa2.cpp: Initialize (shape part)
-BSIM_HD void mdInit(MDiff& m, const GjkShape* a, const GjkShape* b, const M3& r0, V3 o0, const M3& r1, V3 o1, bool withMargins)
+ESIM_HD void mdInit(MDiff& m, const GjkShape* a, const GjkShape* b, const M3& r0, V3 o0, const M3& r1, V3 o1, bool withMargins)
 {
     m.a = a;
     m.b = b;
@@ -176,14 +176,14 @@ struct Simplex {
 enum { GJK_VALID = 0, GJK_INSIDE = 1, GJK_FAILED = 2 };
 
 // btGjkEpa2.cpp: GJK::det
-BSIM_HD float det(V3 a, V3 b, V3 c)
+ESIM_HD float det(V3 a, V3 b, V3 c)
 {
     return (a.y * b.z * c.x + a.z * b.x * c.y -
             a.x * b.z * c.y - a.y * b.x * c.z +
             a.x * b.y * c.z - a.z * b.y * c.x);
 }
 // btGjkEpa2.cpp: GJK::projectorigin (segment)
-BSIM_HD float projectorigin2(V3 a, V3 b, float* w, unsigned& m)
+ESIM_HD float projectorigin2(V3 a, V3 b, float* w, unsigned& m)
 {
     const V3 d = b - a;
     const float l = l2(d);
@@ -208,7 +208,7 @@ BSIM_HD float projectorigin2(V3 a, V3 b, float* w, unsigned& m)
     return -1;
 }
 // btGjkEpa2.cpp: GJK::projectorigin (triangle)
-BSIM_HD float projectorigin3(V3 a, V3 b, V3 c, float* w, unsigned& m)
+ESIM_HD float projectorigin3(V3 a, V3 b, V3 c, float* w, unsigned& m)
 {
     const unsigned imd3[] = {1, 2, 0};
     const V3 vt[] = {a, b, c};
@@ -247,7 +247,7 @@ BSIM_HD float projectorigin3(V3 a, V3 b, V3 c, float* w, unsigned& m)
     return -1;
 }
 // btGjkEpa2.cpp: GJK::projectorigin (tetrahedron)
-BSIM_HD float projectorigin4(V3 a, V3 b, V3 c, V3 d, float* w, unsigned& m)
+ESIM_HD float projectorigin4(V3 a, V3 b, V3 c, V3 d, float* w, unsigned& m)
 {
     const unsigned imd3[] = {1, 2, 0};
     const V3 vt[] = {a, b, c, d};
@@ -301,7 +301,7 @@ struct Gjk {
     int status;
     SV* sv;
 
-    BSIM_HD void initialize(SV* pool)
+    ESIM_HD void initialize(SV* pool)
     {
         sv = pool;
         ray = {0.f, 0.f, 0.f};
@@ -312,23 +312,23 @@ struct Gjk {
         simplexIdx = 0;
     }
     // GJK::getsupport
-    BSIM_HD void getsupport(V3 d, SV& out) const
+    ESIM_HD void getsupport(V3 d, SV& out) const
     {
         out.d = vdiv(d, ln(d));
         out.w = support(shape, out.d);
     }
     // GJK::removevertice / appendvertice
-    BSIM_HD void removevertice(Simplex& s) { freeIdx[nfree++] = s.c[--s.rank]; }
-    BSIM_HD void appendvertice(Simplex& s, V3 v)
+    ESIM_HD void removevertice(Simplex& s) { freeIdx[nfree++] = s.c[--s.rank]; }
+    ESIM_HD void appendvertice(Simplex& s, V3 v)
     {
         s.p[s.rank] = 0;
         s.c[s.rank] = freeIdx[--nfree];
         getsupport(v, sv[s.c[s.rank++]]);
     }
-    BSIM_HD V3 W(const Simplex& s, int i) const { return sv[s.c[i]].w; }
+    ESIM_HD V3 W(const Simplex& s, int i) const { return sv[s.c[i]].w; }
 
     // GJK::Evaluate
-    BSIM_HD int evaluate(const MDiff& shapearg, V3 guess)
+    ESIM_HD int evaluate(const MDiff& shapearg, V3 guess)
     {
         unsigned iterations = 0;
         float sqdist = 0;
@@ -419,12 +419,12 @@ struct Gjk {
     }
 
     // GJK::EncloseOrigin – recursion over the rank (1 -> 2 -> 3 -> 4) unrolled into four separate stages.
-    BSIM_HD bool enclose4()
+    ESIM_HD bool enclose4()
     {
         const Simplex& s = simplices[simplexIdx];
         return fabsf(det(W(s, 0) - W(s, 3), W(s, 1) - W(s, 3), W(s, 2) - W(s, 3))) > 0;
     }
-    BSIM_HD bool enclose3()
+    ESIM_HD bool enclose3()
     {
         Simplex& s = simplices[simplexIdx];
         const V3 n = cross(W(s, 1) - W(s, 0), W(s, 2) - W(s, 0));
@@ -438,7 +438,7 @@ struct Gjk {
         }
         return false;
     }
-    BSIM_HD bool enclose2()
+    ESIM_HD bool enclose2()
     {
         Simplex& s = simplices[simplexIdx];
         const V3 d = W(s, 1) - W(s, 0);
@@ -457,7 +457,7 @@ struct Gjk {
         }
         return false;
     }
-    BSIM_HD bool enclose1()
+    ESIM_HD bool enclose1()
     {
         Simplex& s = simplices[simplexIdx];
         for (int i = 0; i < 3; ++i) {
@@ -472,7 +472,7 @@ struct Gjk {
         }
         return false;
     }
-    BSIM_HD bool encloseOrigin()
+    ESIM_HD bool encloseOrigin()
     {
         switch (simplices[simplexIdx].rank) {
             case 1: return enclose1();
@@ -530,7 +530,7 @@ struct Epa {
     Work* wk;
 
     // EPA::bind / append / remove
-    BSIM_HD void bind(unsigned short fa, unsigned ea, unsigned short fb, unsigned eb)
+    ESIM_HD void bind(unsigned short fa, unsigned ea, unsigned short fb, unsigned eb)
     {
         Face* fc = wk->fc;
         fc[fa].e[ea] = (unsigned char)eb;
@@ -538,7 +538,7 @@ struct Epa {
         fc[fb].e[eb] = (unsigned char)ea;
         fc[fb].f[eb] = fa;
     }
-    BSIM_HD void append(FList& list, unsigned short face)
+    ESIM_HD void append(FList& list, unsigned short face)
     {
         Face* fc = wk->fc;
         fc[face].l[0] = NIL;
@@ -547,7 +547,7 @@ struct Epa {
         list.root = face;
         ++list.count;
     }
-    BSIM_HD void remove(FList& list, unsigned short face)
+    ESIM_HD void remove(FList& list, unsigned short face)
     {
         Face* fc = wk->fc;
         if (fc[face].l[1] != NIL) fc[fc[face].l[1]].l[0] = fc[face].l[0];
@@ -556,7 +556,7 @@ struct Epa {
         --list.count;
     }
     // EPA::Initialize (with sList constructors)
-    BSIM_HD void initialize(Work* w)
+    ESIM_HD void initialize(Work* w)
     {
         wk = w;
         hull = {NIL, 0};
@@ -568,7 +568,7 @@ struct Epa {
         for (int i = 0; i < EPA_MAX_FACES; ++i) append(stock, (unsigned short)(EPA_MAX_FACES - i - 1));
     }
     // EPA::getedgedist
-    BSIM_HD bool getedgedist(unsigned short face, unsigned char a, unsigned char b, float& dist)
+    ESIM_HD bool getedgedist(unsigned short face, unsigned char a, unsigned char b, float& dist)
     {
         const SV* sv = wk->sv;
         const V3 ba = sv[b].w - sv[a].w;
@@ -591,7 +591,7 @@ struct Epa {
         return false;
     }
     // EPA::newface
-    BSIM_HD unsigned short newface(unsigned char a, unsigned char b, unsigned char c, bool forced)
+    ESIM_HD unsigned short newface(unsigned char a, unsigned char b, unsigned char c, bool forced)
     {
         if (stock.root != NIL) {
             const unsigned short face = stock.root;
@@ -625,7 +625,7 @@ struct Epa {
         return NIL;
     }
     // EPA::findbest
-    BSIM_HD unsigned short findbest()
+    ESIM_HD unsigned short findbest()
     {
         const Face* fc = wk->fc;
         unsigned short minf = hull.root;
@@ -641,7 +641,7 @@ struct Epa {
     }
     // EPA::expand – recursive descent with an explicit stack (same visiting order, short-circuit of &&).
     // Depth <= number of faces + 1, since every inner stage marks one face with pass.
-    BSIM_HD bool expand(unsigned pass, unsigned char w, unsigned short f0, unsigned e0, Horizon& horizon)
+    ESIM_HD bool expand(unsigned pass, unsigned char w, unsigned short f0, unsigned e0, Horizon& horizon)
     {
         const unsigned i1m3[] = {1, 2, 0};
         const unsigned i2m3[] = {2, 0, 1};
@@ -699,7 +699,7 @@ struct Epa {
         return ret;
     }
     // EPA::Evaluate
-    BSIM_HD int evaluate(Gjk& gjk, V3 guess)
+    ESIM_HD int evaluate(Gjk& gjk, V3 guess)
     {
         Simplex& simplex = gjk.simplices[gjk.simplexIdx];
         SV* sv = wk->sv;
@@ -805,7 +805,7 @@ struct Results {
 };
 
 // btGjkEpaSolver2::Distance (without margin)
-BSIM_HD bool epaDistance(Work& wk, const GjkShape& sa, const GjkShape& sb, const M3& r0, V3 o0, const M3& r1, V3 o1, V3 guess, Results& res)
+ESIM_HD bool epaDistance(Work& wk, const GjkShape& sa, const GjkShape& sb, const M3& r0, V3 o0, const M3& r1, V3 o1, V3 guess, Results& res)
 {
     MDiff shape;
     res.witnesses[0] = res.witnesses[1] = V3{0.f, 0.f, 0.f};
@@ -833,7 +833,7 @@ BSIM_HD bool epaDistance(Work& wk, const GjkShape& sa, const GjkShape& sb, const
 }
 
 // btGjkEpaSolver2::Penetration (usemargins = true)
-BSIM_HD bool epaPenetration(Work& wk, const GjkShape& sa, const GjkShape& sb, const M3& r0, V3 o0, const M3& r1, V3 o1, V3 guess, Results& res)
+ESIM_HD bool epaPenetration(Work& wk, const GjkShape& sa, const GjkShape& sb, const M3& r0, V3 o0, const M3& r1, V3 o1, V3 guess, Results& res)
 {
     MDiff shape;
     res.witnesses[0] = res.witnesses[1] = V3{0.f, 0.f, 0.f};
@@ -859,7 +859,7 @@ BSIM_HD bool epaPenetration(Work& wk, const GjkShape& sa, const GjkShape& sb, co
 }
 
 // btGjkEpaPenetrationDepthSolver::calcPenDepth
-BSIM_HD bool calcPenDepth(Work& wk, const GjkShape& sa, const GjkShape& sb, const M3& rA, V3 oA, const M3& rB, V3 oB, V3& v, V3& wA, V3& wB)
+ESIM_HD bool calcPenDepth(Work& wk, const GjkShape& sa, const GjkShape& sb, const M3& rA, V3 oA, const M3& rB, V3 oB, V3& v, V3& wA, V3& wB)
 {
     const V3 guessVectors[] = {
         safeNormalize(oB - oA),
@@ -897,13 +897,13 @@ struct SubResult {   // btSubSimplexClosestResult
     unsigned used;
     float bc[4];
     bool degenerate;
-    BSIM_HD void setBC(float a = 0.f, float b = 0.f, float c = 0.f, float d = 0.f) { bc[0] = a; bc[1] = b; bc[2] = c; bc[3] = d; }
-    BSIM_HD void reset() { degenerate = false; setBC(); used = 0; }
-    BSIM_HD bool isValid() const { return (bc[0] >= 0.f) && (bc[1] >= 0.f) && (bc[2] >= 0.f) && (bc[3] >= 0.f); }
+    ESIM_HD void setBC(float a = 0.f, float b = 0.f, float c = 0.f, float d = 0.f) { bc[0] = a; bc[1] = b; bc[2] = c; bc[3] = d; }
+    ESIM_HD void reset() { degenerate = false; setBC(); used = 0; }
+    ESIM_HD bool isValid() const { return (bc[0] >= 0.f) && (bc[1] >= 0.f) && (bc[2] >= 0.f) && (bc[3] >= 0.f); }
 };
 
 // btVoronoiSimplexSolver::closestPtPointTriangle
-BSIM_HD bool closestPtPointTriangle(V3 p, V3 a, V3 b, V3 c, SubResult& result)
+ESIM_HD bool closestPtPointTriangle(V3 p, V3 a, V3 b, V3 c, SubResult& result)
 {
     result.used = 0;
     const V3 ab = b - a;
@@ -969,7 +969,7 @@ BSIM_HD bool closestPtPointTriangle(V3 p, V3 a, V3 b, V3 c, SubResult& result)
 }
 
 // btVoronoiSimplexSolver::pointOutsideOfPlane (CATCH_DEGENERATE_TETRAHEDRON)
-BSIM_HD int pointOutsideOfPlane(V3 p, V3 a, V3 b, V3 c, V3 d)
+ESIM_HD int pointOutsideOfPlane(V3 p, V3 a, V3 b, V3 c, V3 d)
 {
     const V3 normal = cross(b - a, c - a);
     const float signp = dot(p - a, normal);
@@ -979,7 +979,7 @@ BSIM_HD int pointOutsideOfPlane(V3 p, V3 a, V3 b, V3 c, V3 d)
 }
 
 // btVoronoiSimplexSolver::closestPtPointTetrahedron
-BSIM_HD bool closestPtPointTetrahedron(V3 p, V3 a, V3 b, V3 c, V3 d, SubResult& finalResult)
+ESIM_HD bool closestPtPointTetrahedron(V3 p, V3 a, V3 b, V3 c, V3 d, SubResult& finalResult)
 {
     SubResult tempResult;
     tempResult.used = 0;
@@ -1056,21 +1056,21 @@ struct Voronoi {   // btVoronoiSimplexSolver
     SubResult bc;
     bool needsUpdate;
 
-    BSIM_HD void removeVertex(int index)
+    ESIM_HD void removeVertex(int index)
     {
         n--;
         W[index] = W[n];
         P[index] = P[n];
         Q[index] = Q[n];
     }
-    BSIM_HD void reduceVertices(unsigned used)
+    ESIM_HD void reduceVertices(unsigned used)
     {
         if ((n >= 4) && !(used & USED_D)) removeVertex(3);
         if ((n >= 3) && !(used & USED_C)) removeVertex(2);
         if ((n >= 2) && !(used & USED_B)) removeVertex(1);
         if ((n >= 1) && !(used & USED_A)) removeVertex(0);
     }
-    BSIM_HD void reset()
+    ESIM_HD void reset()
     {
         validClosest = false;
         n = 0;
@@ -1078,7 +1078,7 @@ struct Voronoi {   // btVoronoiSimplexSolver
         lastW = {LARGE_FLOAT, LARGE_FLOAT, LARGE_FLOAT};
         bc.reset();
     }
-    BSIM_HD void addVertex(V3 w, V3 p, V3 q)
+    ESIM_HD void addVertex(V3 w, V3 p, V3 q)
     {
         lastW = w;
         needsUpdate = true;
@@ -1087,7 +1087,7 @@ struct Voronoi {   // btVoronoiSimplexSolver
         Q[n] = q;
         n++;
     }
-    BSIM_HD bool updateClosestVectorAndPoints()
+    ESIM_HD bool updateClosestVectorAndPoints()
     {
         if (needsUpdate) {
             bc.reset();
@@ -1168,14 +1168,14 @@ struct Voronoi {   // btVoronoiSimplexSolver
         }
         return validClosest;
     }
-    BSIM_HD bool closest(V3& v)
+    ESIM_HD bool closest(V3& v)
     {
         const bool succes = updateClosestVectorAndPoints();
         v = cV;
         return succes;
     }
-    BSIM_HD bool fullSimplex() const { return n == 4; }
-    BSIM_HD bool inSimplex(V3 w)
+    ESIM_HD bool fullSimplex() const { return n == 4; }
+    ESIM_HD bool inSimplex(V3 w)
     {
         bool found = false;
         for (int i = 0; i < n; i++) {
@@ -1187,7 +1187,7 @@ struct Voronoi {   // btVoronoiSimplexSolver
         if (veq(w, lastW)) return true;
         return found;
     }
-    BSIM_HD void compute_points(V3& p1, V3& p2)
+    ESIM_HD void compute_points(V3& p1, V3& p2)
     {
         updateClosestVectorAndPoints();
         p1 = cP1;
@@ -1199,7 +1199,7 @@ struct Voronoi {   // btVoronoiSimplexSolver
 //  Box:      btBoxShape::getAabb -> btTransformAabb(halfExtentsWithoutMargin, margin, t)
 //  Triangle: btTriangleShape::getAabb -> btConvexInternalShape::getAabbSlow (localGetSupportingVertex, margin 0)
 //  Sphere:   btSphereShape::getAabb, ROCKETSIM CHANGE: margin + 0.08
-BSIM_HD void shapeAabb(const GjkShape& s, const M3& r, V3 o, V3& mn, V3& mx)
+ESIM_HD void shapeAabb(const GjkShape& s, const M3& r, V3 o, V3& mn, V3& mx)
 {
     if (s.type == SHAPE_BOX) {
         const V3 hm = s.h + V3{s.margin, s.margin, s.margin};
@@ -1230,7 +1230,7 @@ BSIM_HD void shapeAabb(const GjkShape& s, const M3& r, V3 o, V3& mn, V3& mx)
 
 } // namespace gjk
 
-BSIM_HD_NOINLINE bool calcPenDepthNoInline(const gjk::GjkShape& sa, const gjk::GjkShape& sb, const M3& R, V3 oA_l,
+ESIM_HD_NOINLINE bool calcPenDepthNoInline(const gjk::GjkShape& sa, const gjk::GjkShape& sb, const M3& R, V3 oA_l,
                                            const M3& RB, V3 oB_l, V3& axis, V3& tmpPointOnA, V3& tmpPointOnB)
 {
     gjk::Work wk;
@@ -1239,7 +1239,7 @@ BSIM_HD_NOINLINE bool calcPenDepthNoInline(const gjk::GjkShape& sa, const gjk::G
 
 // ---------------- btGjkPairDetector::getClosestPointsNonVirtual ----------------
 // A = input.m_transformA (Ra, o), B = input.m_transformB (RB, oB). See the file header for the calling convention.
-BSIM_HD_NOINLINE bool gjkPair(const gjk::GjkShape& sa, const M3& R, V3 o, const gjk::GjkShape& sb, const M3& RB, V3 oB,
+ESIM_HD_NOINLINE bool gjkPair(const gjk::GjkShape& sa, const M3& R, V3 o, const gjk::GjkShape& sb, const M3& RB, V3 oB,
                               float maxDist2, V3& normalOnB, V3& pointOnB, float& distanceOut)
 {
     using namespace gjk;
@@ -1401,7 +1401,7 @@ BSIM_HD_NOINLINE bool gjkPair(const gjk::GjkShape& sa, const M3& R, V3 o, const 
 }
 
 // Thin wrapper: box (A, world transform R/o) against triangle (B, margin 0, transformB = identity)
-BSIM_HD bool gjkBoxTri(const M3& R, V3 o, V3 hImpl, float marginA, V3 t0, V3 t1, V3 t2, float maxDist2,
+ESIM_HD bool gjkBoxTri(const M3& R, V3 o, V3 hImpl, float marginA, V3 t0, V3 t1, V3 t2, float maxDist2,
                      V3& normalOnB, V3& pointOnB, float& distance)
 {
     gjk::GjkShape a, b;
@@ -1418,7 +1418,7 @@ BSIM_HD bool gjkBoxTri(const M3& R, V3 o, V3 hImpl, float marginA, V3 t0, V3 t1,
 }
 
 // Helpers for building the shapes
-BSIM_HD gjk::GjkShape gjkBox(V3 hImpl, float margin)
+ESIM_HD gjk::GjkShape gjkBox(V3 hImpl, float margin)
 {
     gjk::GjkShape s;
     s.type = gjk::SHAPE_BOX;
@@ -1428,7 +1428,7 @@ BSIM_HD gjk::GjkShape gjkBox(V3 hImpl, float margin)
     return s;
 }
 // btSphereShape(radius): implicit dimension x = radius, margin = radius
-BSIM_HD gjk::GjkShape gjkSphere(float radius)
+ESIM_HD gjk::GjkShape gjkSphere(float radius)
 {
     gjk::GjkShape s;
     s.type = gjk::SHAPE_SPHERE;
@@ -1438,4 +1438,4 @@ BSIM_HD gjk::GjkShape gjkSphere(float radius)
     return s;
 }
 
-} // namespace bsim
+} // namespace esim
