@@ -145,29 +145,36 @@ BSIM_HD void carPlaneContact(CarWorldCtx& x, CManifold* ms, int obj, const CarCo
 // btConvexConcaveCollisionAlgorithm for one mesh triangle (meshes sit at the origin without rotation):
 // TestTriangleAgainstAabb2, early-out via support points (BT_DISABLE_CONVEX_CONCAVE_EARLY_OUT is not set),
 // GJK (car_gjk.cuh), addContactPoint, RocketSim's callback, btAdjustInternalEdgeContacts.
-BSIM_HD void carTriContact(CarWorldCtx& x, CManifold* ms, const CarConst& K, V3 cOrig, const M3& Rinv, V3 aMin, V3 aMax,
-                         const TriData& t, const TriEdgeInfo& info, int mesh)
+// Split in three: carTriNear are the cheap tests, carTriGjk the expensive search, carTriAdd the rest.
+BSIM_HD bool carTriNear(const CarWorldCtx& x, const CarConst& K, V3 cOrig, const M3& Rinv, V3 aMin, V3 aMax, const TriData& t)
 {
-    if (fminf(fminf(t.a.x, t.b.x), t.c.x) > aMax.x) return;
-    if (fmaxf(fmaxf(t.a.x, t.b.x), t.c.x) < aMin.x) return;
-    if (fminf(fminf(t.a.y, t.b.y), t.c.y) > aMax.y) return;
-    if (fmaxf(fmaxf(t.a.y, t.b.y), t.c.y) < aMin.y) return;
-    if (fminf(fminf(t.a.z, t.b.z), t.c.z) > aMax.z) return;
-    if (fmaxf(fmaxf(t.a.z, t.b.z), t.c.z) < aMin.z) return;
+    if (fminf(fminf(t.a.x, t.b.x), t.c.x) > aMax.x) return false;
+    if (fmaxf(fmaxf(t.a.x, t.b.x), t.c.x) < aMin.x) return false;
+    if (fminf(fminf(t.a.y, t.b.y), t.c.y) > aMax.y) return false;
+    if (fmaxf(fmaxf(t.a.y, t.b.y), t.c.y) < aMin.y) return false;
+    if (fminf(fminf(t.a.z, t.b.z), t.c.z) > aMax.z) return false;
+    if (fmaxf(fmaxf(t.a.z, t.b.z), t.c.z) < aMin.z) return false;
     {
         V3 tn = btNormalize(cross(t.b - t.a, t.c - t.a));
         V3 lp = boxSupport(mul(Rinv, tn), K.halfExt);
         V3 wp = mul(x.rot, lp) + cOrig;
-        if (dot(tn, t.a) - dot(tn, wp) > x.thr) return;
+        if (dot(tn, t.a) - dot(tn, wp) > x.thr) return false;
         tn = tn * -1.f;
         lp = boxSupport(mul(Rinv, tn), K.halfExt);
         wp = mul(x.rot, lp) + cOrig;
-        if (dot(tn, t.a) - dot(tn, wp) > x.thr) return;
+        if (dot(tn, t.a) - dot(tn, wp) > x.thr) return false;
     }
-    const float md = K.margin + 0.f + x.thr;
-    V3 nB, pB;
-    float d;
-    if (!gjkBoxTri(x.rot, cOrig, K.halfImpl, K.margin, t.a, t.b, t.c, md * md, nB, pB, d)) return;
+    return true;
+}
+
+BSIM_HD bool carTriGjk(const M3& rot, V3 cOrig, const CarConst& K, const TriData& t, V3& nB, V3& pB, float& d)
+{
+    const float md = K.margin + 0.f + K.contactThr;
+    return gjkBoxTri(rot, cOrig, K.halfImpl, K.margin, t.a, t.b, t.c, md * md, nB, pB, d);
+}
+
+BSIM_HD void carTriAdd(CarWorldCtx& x, CManifold* ms, const TriData& t, const TriEdgeInfo& info, int mesh, V3 nB, V3 pB, float d)
+{
     CPoint* cp = carAddPoint(x, ms, mesh, zero3(), nB, pB, d);
     if (!cp) return;
     V3 pb = cp->pB, nn = cp->n;
@@ -175,31 +182,77 @@ BSIM_HD void carTriContact(CarWorldCtx& x, CManifold* ms, const CarConst& K, V3 
     cp->pB = pb; cp->n = nn; cp->locB = pb - zero3();
 }
 
-// Mesh-triangle car contact loop kept noinline so hot kernels don't reserve GJK/triangle registers in open field.
-BSIM_HD_NOINLINE void carMeshContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, const CarConst& K, V3 cOrig)
+// Triangles close to the car, one after the other in the order of Bullet.
+struct TriSearch {
+    const ArenaView& A;
+    const CarWorldCtx& x;
+    const CarConst& K;
+    V3 cOrig, aMin, aMax;
+    M3 Rinv;
+    uint32_t i, e;
+    BSIM_HD TriSearch(const ArenaView& A_, const CarWorldCtx& x_, const CarConst& K_, V3 cOrig_) : A(A_), x(x_), K(K_), cOrig(cOrig_)
+    {
+        const M3 aR = {v3(fabsf(x.rot.r0.x), fabsf(x.rot.r0.y), fabsf(x.rot.r0.z)), v3(fabsf(x.rot.r1.x), fabsf(x.rot.r1.y), fabsf(x.rot.r1.z)),
+                       v3(fabsf(x.rot.r2.x), fabsf(x.rot.r2.y), fabsf(x.rot.r2.z))};
+        const V3 ext = mul(aR, K.halfExt);
+        aMin = cOrig - ext; aMax = cOrig + ext;
+        Rinv = inverse(x.rot);
+        cellRange(A.carGrid, cOrig, i, e);
+    }
+    BSIM_HD int next(TriData& tri)      // index of the triangle, -1 at the end
+    {
+        while (i < e) {
+            const int ti = ldro(A.carGrid.cellTris + i);
+            i++;
+            tri = loadTri(A.tris + ti);
+            if (carTriNear(x, K, cOrig, Rinv, aMin, aMax, tri)) return ti;
+        }
+        return -1;
+    }
+};
+
+// Results of the GJK for the triangles of a car, computed on the spot. The GPU has a stage of its own for them (StoredTris).
+struct LocalTris {
+    TriSearch search;
+    BSIM_HD int next(TriData& tri, bool& hit, V3& nB, V3& pB, float& d)
+    {
+        const int ti = search.next(tri);
+        if (ti >= 0) hit = carTriGjk(search.x.rot, search.cOrig, search.K, tri, nB, pB, d);
+        return ti;
+    }
+};
+
+template <class Tris>
+BSIM_HD_NOINLINE void carMeshContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, Tris& tris)
 {
-    const M3 aR = {v3(fabsf(x.rot.r0.x), fabsf(x.rot.r0.y), fabsf(x.rot.r0.z)), v3(fabsf(x.rot.r1.x), fabsf(x.rot.r1.y), fabsf(x.rot.r1.z)),
-                   v3(fabsf(x.rot.r2.x), fabsf(x.rot.r2.y), fabsf(x.rot.r2.z))};
-    const V3 ext = mul(aR, K.halfExt);
-    const V3 aMin = cOrig - ext, aMax = cOrig + ext;
-    const M3 Rinv = inverse(x.rot);
-    uint32_t b, e;
-    cellRange(A.carGrid, cOrig, b, e);
     int curMesh = -1;
-    for (uint32_t i = b; i < e; i++) {
-        const uint16_t ti = ldro(A.carGrid.cellTris + i);
+    TriData tri;
+    V3 nB, pB;
+    float d;
+    bool hit = false;
+    for (int ti; (ti = tris.next(tri, hit, nB, pB, d)) >= 0;) {
         const int mesh = ldro(A.triMesh + ti);
         if (mesh != curMesh) {
             if (curMesh >= 0) for (int k = 0; k < CAR_MANIFOLDS; k++) if (ms[k].obj == curMesh && ms[k].n > 0) cManifoldRefresh(ms[k], x);
             curMesh = mesh;
         }
-        carTriContact(x, ms, K, cOrig, Rinv, aMin, aMax, loadTri(A.tris + ti), loadInfo(A.triInfo + ti), mesh);
+        if (hit) carTriAdd(x, ms, tri, loadInfo(A.triInfo + ti), mesh, nB, pB, d);
     }
     if (curMesh >= 0) for (int k = 0; k < CAR_MANIFOLDS; k++) if (ms[k].obj == curMesh && ms[k].n > 0) cManifoldRefresh(ms[k], x);
 }
 
+// Can the car body touch the arena? False when it is above the floor and inside the mesh-free interior.
+BSIM_HD bool carNearArena(const ArenaView& A, V3 pos, const M3& rot, const CarConst& K)
+{
+    const V3 cOrig = mul(rot, K.hitboxOfs) + pos;
+    if (!inBallSafe(A, cOrig)) return true;
+    const float floorZ = fabsf(rot.r2.x) * K.halfExt.x + fabsf(rot.r2.y) * K.halfExt.y + fabsf(rot.r2.z) * K.halfExt.z;
+    return !((cOrig.z - floorZ) >= K.contactThr);
+}
+
 // Car–arena contact search for one tick. Returns true if any contact point exists after refresh.
-BSIM_HD bool carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, const CarConst& K)
+template <class Tris>
+BSIM_HD bool carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms, const CarConst& K, Tris* tris)
 {
     const V3 cOrig = mul(x.rot, K.hitboxOfs) + x.pos;
     const bool inSafe = inBallSafe(A, cOrig);
@@ -212,7 +265,10 @@ BSIM_HD bool carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms,
         }
     }
     for (int i = 0; i < CAR_MANIFOLDS; i++) { ms[i].obj = -1; ms[i].n = 0; }
-    if (!inSafe) carMeshContacts(A, x, ms, K, cOrig);
+    if (!inSafe) {
+        if (tris) carMeshContacts(A, x, ms, *tris);
+        else { LocalTris local{TriSearch(A, x, K, cOrig)}; carMeshContacts(A, x, ms, local); }
+    }
     const float H = ARENA_HEIGHT * UU_TO_BT, X = ARENA_EXTENT_X * UU_TO_BT;
     carPlaneContact(x, ms, 0, K, cOrig, v3(0, 0, 1), v3(0, 0, 0));
     if (!inSafe) {
@@ -226,6 +282,32 @@ BSIM_HD bool carArenaContacts(const ArenaView& A, CarWorldCtx& x, CManifold* ms,
         if (ms[i].obj >= 0 && ms[i].n > 0) any = true;
     }
     return any;
+}
+
+// Contact of the car body with the arena, reduced to what the solver needs.
+struct CarHit {
+    V3 n, rel;      // normal on the arena, contact point relative to the car's centre
+    float dist;
+    int obj;
+};
+
+// Contacts of one car in solver order. Returns their number. tris: nullptr or results of the GJK that already exist.
+template <class Tris>
+BSIM_HD int carArenaHits(const ArenaView& A, V3 pos, const M3& rot, const CarConst& K, CarHit* out, bool& worldContact, V3& worldNormal, Tris* tris)
+{
+    CManifold ms[CAR_MANIFOLDS];
+    CarWorldCtx x;
+    x.pos = pos; x.rot = rot; x.rotT = transpose(rot); x.thr = K.contactThr;
+    x.worldContact = false; x.worldNormal = zero3();
+    for (int m = 0; m < CAR_MANIFOLDS; m++) { ms[m].obj = -1; ms[m].n = 0; }
+    carArenaContacts(A, x, ms, K, tris);
+    worldContact = x.worldContact; worldNormal = x.worldNormal;
+    int n = 0;
+    for (int m = 0; m < CAR_MANIFOLDS; m++) {
+        if (ms[m].obj < 0) continue;
+        for (int j = 0; j < ms[m].n; j++) out[n++] = {ms[m].p[j].n, ms[m].p[j].pA - pos, ms[m].p[j].dist, ms[m].obj};
+    }
+    return n;
 }
 
 // solver row: car vs. static world
@@ -280,7 +362,7 @@ BSIM_HD void carWorldStep(const ArenaView& A, CarState& c, const CarConst& K)
     x.pos = c.pos; x.rot = c.rot; x.rotT = transpose(c.rot); x.thr = K.contactThr;
     x.worldContact = false; x.worldNormal = zero3();
     CManifold ms[CAR_MANIFOLDS];
-    carArenaContacts(A, x, ms, K);
+    carArenaContacts(A, x, ms, K, (LocalTris*)nullptr);
     if (x.worldContact) { c.worldContact = 1; c.worldContactNormal = x.worldNormal; }
 
     c.totalForce += K.gravityForce;

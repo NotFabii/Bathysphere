@@ -1,0 +1,6 @@
+# Car 23 is the Octane. Agents trained with another body need a car with that hitbox here.
+[blue_loadout]
+car_id = 23
+
+[orange_loadout]
+car_id = 23

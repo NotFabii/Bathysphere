@@ -1,5 +1,5 @@
 # Builds the simulator library (Windows). Needs Visual Studio 2022 (C++ workload), CUDA Toolkit 12.x, CMake, Ninja.
-# Default: only for the GPU in this machine. -Arch all: Turing..Blackwell (~15 min). -Arch "89;120": specific archs.
+# Default: only for the GPU in this machine. -Arch all: Turing..Blackwell (about 4 min). -Arch "89;120": specific archs.
 param([switch]$Fmad, [string]$Arch = "")
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot

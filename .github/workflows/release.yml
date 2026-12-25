@@ -1,0 +1,53 @@
+# Builds wheels with the compiled simulator for all supported GPUs. A tag such as v2.0.0 also creates a draft release with
+# them; try the wheels on a GPU before publishing it. "Run workflow" builds without a release.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-22.04            # the oldest glibc the wheel runs on is the one of this system (2.35)
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the CUDA compiler
+        run: |
+          curl -fsSLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
+          sudo dpkg -i cuda-keyring_1.1-1_all.deb
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cuda-nvcc-12-8 cuda-cudart-dev-12-8
+          echo /usr/local/cuda-12.8/bin >> "$GITHUB_PATH"
+      - run: bash build.sh -DBSIM_FMAD=ON -DCMAKE_CUDA_ARCHITECTURES="75;86;89;90;100;120"
+      - run: pipx run build --wheel
+      - uses: actions/upload-artifact@v4
+        with: {name: wheel-linux, path: dist/*.whl, if-no-files-found: error}
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the CUDA compiler
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://developer.download.nvidia.com/compute/cuda/12.8.1/network_installers/cuda_12.8.1_windows_network.exe -OutFile cuda.exe
+          $p = Start-Process .\cuda.exe -ArgumentList "-s", "nvcc_12.8", "cudart_12.8" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "CUDA installer failed: $($p.ExitCode)" }
+          choco install ninja -y --no-progress
+      - run: .\build.ps1 -Fmad -Arch all
+        shell: powershell
+      - run: pipx run build --wheel
+      - uses: actions/upload-artifact@v4
+        with: {name: wheel-windows, path: dist/*.whl, if-no-files-found: error}
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: dist, merge-multiple: true}
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.whl --repo "$GITHUB_REPOSITORY" --draft --title "Bathysphere $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

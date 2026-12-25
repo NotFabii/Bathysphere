@@ -407,9 +407,30 @@ BSIM_HD void bpInitProxies(BallState& b, CarState* cars, int nCars)
     }
 }
 
-// Full multi-body Bullet contact step (noinline so the hot tick loop never reserves PSolver/CManifold/CCm stack!).
+// Contacts between car bodies and the arena, searched on the spot. The GPU kernels search them in a stage of their own and
+// pass an object with the same functions that reads the results (StoredHits).
 template <int NC>
-BSIM_HD_NOINLINE void physicsStepFullT(const ArenaView& A, BallState& ball, CarState* cars, int nCars, const CarConst& K, int tick)
+struct LocalHits {
+    CarHit hit[NC][CAR_MAX_ROWS];
+    int n[NC];
+    BSIM_HD void find(const ArenaView& A, CarState* cars, const bool* skip, int nCars, const CarConst& K)
+    {
+        for (int c = 0; c < nCars; c++) {
+            n[c] = 0;
+            if (skip[c] || !carNearArena(A, cars[c].pos, cars[c].rot, K)) continue;
+            bool touches; V3 normal;
+            n[c] = carArenaHits(A, cars[c].pos, cars[c].rot, K, hit[c], touches, normal, (LocalTris*)nullptr);
+            if (touches) { cars[c].worldContact = 1; cars[c].worldContactNormal = normal; }
+        }
+    }
+    BSIM_HD int count(int c) const { return n[c]; }
+    BSIM_HD int obj(int c, int j) const { return hit[c][j].obj; }
+    BSIM_HD CarHit get(int c, int j) const { return hit[c][j]; }
+};
+
+// Full multi-body Bullet contact step (noinline so the hot tick loop never reserves PSolver/CManifold/CCm stack!).
+template <int NC, class Hits>
+BSIM_HD_NOINLINE void physicsStepFullT(const ArenaView& A, BallState& ball, CarState* cars, int nCars, const CarConst& K, int tick, Hits& hits)
 {
     constexpr int MAX_PAIRS = NC > 1 ? (NC * (NC - 1)) / 2 : 1;
     auto pairIdx = [](int lo, int hi) { return (hi * (hi - 1)) / 2 + lo; };
@@ -521,17 +542,7 @@ BSIM_HD_NOINLINE void physicsStepFullT(const ArenaView& A, BallState& ball, CarS
     if (!ballSleepAtStart) ballArenaContacts(A, bman, ball.pos, identity3(), BALL_R_BT, BALL_CONTACT_THR);
     else for (int m = 0; m < BALL_MANIFOLDS; m++) { bman[m].obj = -1; bman[m].n = 0; }
     BSIM_PMARK(19);
-    CManifold cms[NC][CAR_MANIFOLDS];
-    for (int c = 0; c < nCars; c++) {
-        for (int m = 0; m < CAR_MANIFOLDS; m++) { cms[c][m].obj = -1; cms[c][m].n = 0; }
-        if (dz[c]) continue;
-        CarState& k = cars[c];
-        CarWorldCtx x;
-        x.pos = k.pos; x.rot = k.rot; x.rotT = transpose(k.rot); x.thr = K.contactThr;
-        x.worldContact = false; x.worldNormal = zero3();
-        carArenaContacts(A, x, cms[c], K);
-        if (x.worldContact) { k.worldContact = 1; k.worldContactNormal = x.worldNormal; }
-    }
+    hits.find(A, cars, dz, nCars, K);
     BSIM_PMARK(5);
     struct CB { int n; V3 nrm, pA, pB; float d; } cb[NC];
     struct CCm { int n; CPoint p[MANIFOLD_POINTS]; } ccm[MAX_PAIRS];
@@ -659,14 +670,10 @@ BSIM_HD_NOINLINE void physicsStepFullT(const ArenaView& A, BallState& ball, CarS
             }
         } else if (m.kind == 1) {
             const int c = m.a;
-            const CarState& k = cars[c];
-            for (int mi = 0; mi < CAR_MANIFOLDS; mi++) {
-                const CManifold& cm = cms[c][mi];
-                if (cm.obj != m.b) continue;
-                for (int j = 0; j < cm.n; j++) {
-                    const CPoint& cp = cm.p[j];
-                    pAddContact(S, 1 + c, -1, cp.n, cp.pA - k.pos, cp.pB - cm.org, cp.dist, CARWORLD_FRICTION, CARWORLD_RESTITUTION, false);
-                }
+            for (int j = 0, e = hits.count(c); j < e; j++) {
+                if (hits.obj(c, j) != m.b) continue;
+                const CarHit h = hits.get(c, j);
+                pAddContact(S, 1 + c, -1, h.n, h.rel, zero3(), h.dist, CARWORLD_FRICTION, CARWORLD_RESTITUTION, false);
             }
         } else if (m.kind == 2) {
             const int c = m.a;
@@ -742,7 +749,8 @@ BSIM_HD void physicsStepT(const ArenaView& A, BallState& ball, CarState* cars, i
         if (needFull) break;
     }
     if (needFull) {
-        physicsStepFullT<NC>(A, ball, cars, nCars, K, tick);
+        LocalHits<NC> hits;
+        physicsStepFullT<NC>(A, ball, cars, nCars, K, tick, hits);
         return;
     }
     // Zero-stack fast path: ball evolves alone, every active car integrates freely in registers!

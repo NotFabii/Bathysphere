@@ -13,6 +13,7 @@ CAR_W = 22
 PADS_W = 34
 CTL_W = 8
 N_PADS = 34
+LIB_VERSION = 4     # bsim_version() of the library this file belongs to
 
 BODY_OCTANE = 0
 BODY_DOMINUS = 1
@@ -64,17 +65,19 @@ def _load_library() -> ctypes.CDLL:
     lib.bsim_reset.argtypes = [vp, vp, vp]
     lib.bsim_step.argtypes = [vp, vp, vp, vp]
     lib.bsim_export.argtypes = [vp, vp, vp]
-    if hasattr(lib, "bsim_set_body"):
-        lib.bsim_set_body.argtypes = [vp, i32]
-        lib.bsim_set_body.restype = i32
-    if hasattr(lib, "bsim_set_state"):
-        lib.bsim_set_state.argtypes = [vp, vp, vp, vp]
-        lib.bsim_set_state.restype = i32
+    if lib.bsim_version() < LIB_VERSION:
+        raise RuntimeError(f"{path} is from an older version - build the simulator again (build.ps1 / build.sh)")
+    for fn in (lib.bsim_set_body, lib.bsim_set_state, lib.bsim_transition, lib.bsim_predict_ball):
+        fn.restype = i32
+    lib.bsim_set_body.argtypes = [vp, i32]
+    lib.bsim_set_state.argtypes = [vp, vp, vp, vp]
+    lib.bsim_transition.argtypes = [vp, vp, vp, vp, vp, vp, i32, i32, vp]
+    lib.bsim_predict_ball.argtypes = [vp, vp, vp, i32, i32, vp]
     return lib
 
 
 _lib: ctypes.CDLL | None = None
-_arenas: dict[str, int] = {}
+_arenas: dict[tuple[str, int], int] = {}
 
 
 def _get_lib() -> ctypes.CDLL:
@@ -90,10 +93,13 @@ def _check(ok: bool):
 
 
 def _arena(mesh_dir: str) -> int:
-    """The arena (collision meshes on the GPU) is loaded once per process and shared by all Sim objects."""
-    key = os.path.abspath(mesh_dir)
+    """The arena (collision meshes) is loaded once per process and GPU and shared by all Sim objects there."""
+    path = os.path.abspath(mesh_dir)
+    if not os.path.isdir(path):
+        raise FileNotFoundError(f"collision mesh folder not found: {path}")
+    key = (path, torch.cuda.current_device())
     if key not in _arenas:
-        h = _get_lib().bsim_arena_load(key.encode())
+        h = _get_lib().bsim_arena_load(path.encode())
         _check(h is not None)
         _arenas[key] = h
     return _arenas[key]
@@ -130,6 +136,19 @@ class State:
     supersonic: torch.Tensor    # [N, C] 0/1
     pads: torch.Tensor          # [N, 34] 1 = available
 
+    @staticmethod
+    def from_tensor(s: torch.Tensor, n_cars: int) -> "State":
+        """Views into a state tensor [N, width] as written by the simulator."""
+        n, c = s.shape[0], n_cars
+        cars = s[:, BALL_W:BALL_W + c * CAR_W].view(n, c, CAR_W)
+        return State(
+            ball_pos=s[:, 0:3], ball_vel=s[:, 3:6], ball_ang=s[:, 6:9],
+            car_pos=cars[..., 0:3], car_vel=cars[..., 3:6], car_ang=cars[..., 6:9],
+            car_forward=cars[..., 9:12], car_up=cars[..., 12:15],
+            boost=cars[..., 15], on_ground=cars[..., 16], has_flip=cars[..., 17], is_demoed=cars[..., 18],
+            team=cars[..., 19], touched=cars[..., 20], supersonic=cars[..., 21],
+            pads=s[:, BALL_W + c * CAR_W:])
+
 
 class Sim:
     """A batch of independent Soccar matches on the GPU (all 6 Psyonix hitbox presets supported).
@@ -146,6 +165,8 @@ class Sim:
         self.device = torch.device(device)
         if self.device.type != "cuda":
             raise ValueError("Sim runs on CUDA only")
+        if self.device.index is None:
+            self.device = torch.device("cuda", torch.cuda.current_device())
         with torch.cuda.device(self.device):
             self.handle = self.lib.bsim_create(_arena(mesh_dir), n_sims, n_cars, tick_skip, seed & 0xFFFFFFFF)
         _check(self.handle is not None)
@@ -158,22 +179,20 @@ class Sim:
         self.goal = torch.zeros(n_sims, dtype=torch.int32, device=self.device)
         self.controls = torch.zeros(n_sims, n_cars, CTL_W, device=self.device)
         self._mask = torch.zeros(n_sims, dtype=torch.uint8, device=self.device)
-        self._state_view = self._build_view()
+        self.final_state = torch.zeros_like(self.state)     # see transition()
+        self.done = torch.zeros(n_sims, dtype=torch.uint8, device=self.device)
+        self._state_view = State.from_tensor(self.state, n_cars)
+        self._final_view = State.from_tensor(self.final_state, n_cars)
         self.export()
 
-    def _stream(self):
-        return ctypes.c_void_p(torch.cuda.current_stream(self.device).cuda_stream)
+    def _call(self, fn, *args):
+        """Runs a library function on the GPU of this Sim, in PyTorch's current stream. Tensors become pointers."""
+        args = [ctypes.c_void_p(a.data_ptr()) if isinstance(a, torch.Tensor) else a for a in args]
+        with torch.cuda.device(self.device):
+            _check(fn(self.handle, *args, ctypes.c_void_p(torch.cuda.current_stream().cuda_stream)) == 0)
 
-    def _build_view(self) -> State:
-        s, n, c = self.state, self.n_sims, self.n_cars
-        cars = s[:, BALL_W:BALL_W + c * CAR_W].view(n, c, CAR_W)
-        return State(
-            ball_pos=s[:, 0:3], ball_vel=s[:, 3:6], ball_ang=s[:, 6:9],
-            car_pos=cars[..., 0:3], car_vel=cars[..., 3:6], car_ang=cars[..., 6:9],
-            car_forward=cars[..., 9:12], car_up=cars[..., 12:15],
-            boost=cars[..., 15], on_ground=cars[..., 16], has_flip=cars[..., 17], is_demoed=cars[..., 18],
-            team=cars[..., 19], touched=cars[..., 20], supersonic=cars[..., 21],
-            pads=s[:, BALL_W + c * CAR_W:])
+    def _as_mask(self, mask: torch.Tensor | None) -> torch.Tensor | None:
+        return None if mask is None else self._mask.copy_(mask)
 
     def set_body(self, body: int | str) -> None:
         """Select one of the 6 official Psyonix car hitbox presets."""
@@ -183,11 +202,7 @@ class Sim:
 
     def reset(self, mask: torch.Tensor | None = None) -> State:
         """New random kickoff for all sims (mask=None) or for the sims where mask is True."""
-        ptr = None
-        if mask is not None:
-            self._mask.copy_(mask.to(torch.uint8))
-            ptr = ctypes.c_void_p(self._mask.data_ptr())
-        _check(self.lib.bsim_reset(self.handle, ptr, self._stream()) == 0)
+        self._call(self.lib.bsim_reset, self._as_mask(mask))
         return self.export()
 
     def set_state(self, state: torch.Tensor, mask: torch.Tensor | None = None) -> State:
@@ -195,27 +210,52 @@ class Sim:
         src = state.to(device=self.device, dtype=torch.float32).contiguous()
         if src.shape != (self.n_sims, self.width):
             raise ValueError(f"Expected state shape {(self.n_sims, self.width)}, got {tuple(src.shape)}")
-        ptr = None
-        if mask is not None:
-            self._mask.copy_(mask.to(torch.uint8))
-            ptr = ctypes.c_void_p(self._mask.data_ptr())
-        _check(self.lib.bsim_set_state(self.handle, ctypes.c_void_p(src.data_ptr()), ptr, self._stream()) == 0)
+        self._call(self.lib.bsim_set_state, src, self._as_mask(mask))
         return self.export()
 
     def step(self, controls: torch.Tensor) -> torch.Tensor:
         """controls: [n_sims, n_cars, 8]. Returns goal [n_sims] (0 none, 1 blue scored, 2 orange scored).
         A sim with a goal already starts the next kickoff."""
         self.controls.copy_(controls)   # fixed buffer: the CUDA graph inside the library keeps its address
-        _check(self.lib.bsim_step(self.handle, ctypes.c_void_p(self.controls.data_ptr()),
-                                  ctypes.c_void_p(self.goal.data_ptr()), self._stream()) == 0)
+        self._call(self.lib.bsim_step, self.controls, self.goal)
         return self.goal
 
+    def transition(self, controls: torch.Tensor, max_ticks: int = 0,
+                   no_touch_ticks: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
+        """Step for training. Returns goal [n_sims] and done [n_sims]: 0 running, 1 goal, 2 time limit.
+
+        Afterwards final_view() is the state at the end of the step, for rewards, and view() the state to act on next:
+        matches that are done already have a new kickoff there. No export() needed.
+        max_ticks limits the length of an episode, no_touch_ticks the time without a ball touch (0 = off).
+        """
+        self.controls.copy_(controls)
+        self._call(self.lib.bsim_transition, self.controls, self.goal, self.done, self.final_state, self.state,
+                   max_ticks, no_touch_ticks)
+        return self.goal, self.done
+
+    def predict_ball(self, n_steps: int, tick_skip: int | None = None, state: torch.Tensor | None = None) -> torch.Tensor:
+        """Where the ball flies if no car touches it: [n_sims, n_steps + 1, 9] with position, velocity, spin.
+
+        Entry k is k * tick_skip ticks ahead (default: tick_skip of this Sim), entry 0 is now. Starts from the last
+        exported state or from `state` [n_sims, width]. The matches themselves do not change.
+        """
+        src = self.state if state is None else state.to(device=self.device, dtype=torch.float32).contiguous()
+        if src.shape != self.state.shape:
+            raise ValueError(f"Expected state shape {tuple(self.state.shape)}, got {tuple(src.shape)}")
+        out = torch.empty(self.n_sims, n_steps + 1, BALL_W, device=self.device)
+        self._call(self.lib.bsim_predict_ball, src, out, n_steps, tick_skip or self.tick_skip)
+        return out
+
     def export(self) -> State:
-        _check(self.lib.bsim_export(self.handle, ctypes.c_void_p(self.state.data_ptr()), self._stream()) == 0)
+        self._call(self.lib.bsim_export, self.state)
         return self._state_view
 
     def view(self) -> State:
         return self._state_view
+
+    def final_view(self) -> State:
+        """State at the end of the last transition(), before matches that were done got a new kickoff."""
+        return self._final_view
 
     def close(self):
         if getattr(self, "handle", None):
