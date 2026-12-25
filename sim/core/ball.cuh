@@ -92,7 +92,7 @@ BSIM_HD bool ballWorldRows(const BallState& b, const Manifold* man, V3 v, V3 vEx
     rowSetup(nr, n, rel, BALL_INV_MASS, BALL_INV_I);
     // restitution from the velocity without external impulse
     const float relVel = dot(n, v + cross(w, rel));
-    float rest = fabsf(relVel) < RESTITUTION_VEL_THRESH_BT ? 0.f : BALL_RESTITUTION * -relVel;
+    float rest = BALL_RESTITUTION * -relVel;
     if (rest <= 0.f) rest = 0.f;
     const float relVel2 = dot(n, vExt) + dot(nr.rxn, w);
     nr.rhs = (rest - relVel2) * nr.jacInv;
@@ -191,7 +191,7 @@ BSIM_HD void ballTickSafeInterior(BallState& b)
     const V3 vExt = b.vel + ext;
     V3 dLin = zero3(), dAng = zero3();
     // Single floor contact: n = (0,0,1), rel = (0,0,-r) -> rxn = 0 -> decoupled normal & friction!
-    float rest = fabsf(b.vel.z) < RESTITUTION_VEL_THRESH_BT ? 0.f : BALL_RESTITUTION * -b.vel.z;
+    float rest = BALL_RESTITUTION * -b.vel.z;
     if (rest < 0.f) rest = 0.f;
     const float nrApplied = fmaxf(0.f, (rest - vExt.z) * BALL_MASS_BT);
     dLin.z = BALL_INV_MASS * nrApplied;

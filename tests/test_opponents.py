@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from bathysphere import Env, OpponentPool, PPO, PPOConfig, elo, play
+from bathysphere import Env, OpponentPool, PPO, PPOConfig, Starts, elo, play
 from bathysphere.opponents import goals_of_first, split_teams
 
 
@@ -81,9 +81,19 @@ class Fixed:
         return torch.full((len(obs),), self.action, device=obs.device), None
 
 
+def penalty(s):
+    """Ball at rest in front of the orange goal, a blue car behind it: whoever drives straight on scores."""
+    s.ball[:, 1] = 4000.0
+    along = torch.arange(s.n_cars, device=s.device).repeat(s.n, 1) * 500.0
+    s.place(slice(None), along, torch.where(along == 0, 3000.0, -4000.0))
+    target = s.ball_target().clone()
+    target[:, 1:, 1] = -9000.0                              # the others look at the far wall
+    s.face(target)
+
+
 @pytest.mark.parametrize("team", [1, 2])
 def test_play_counts_for_the_right_player(meshes, team):
-    env = Env(meshes, 512, team_size=team, seed=4)
+    env = Env(meshes, 512, team_size=team, seed=4, starts=Starts(penalty=(1.0, penalty)))
     table = env.actions.table
     go = int(((table[:, 0] == 1) & (table[:, 6] == 1) & (table[:, 1:6] == 0).all(1) & (table[:, 7] == 0)).nonzero()[0])
     idle = int((table == 0).all(1).nonzero()[0])

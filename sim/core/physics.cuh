@@ -64,7 +64,6 @@ struct PSolverT {
 
 BSIM_HD float restitutionCurve(float relVel, float rest)
 {
-    if (fabsf(relVel) < RESTITUTION_VEL_THRESH_BT) return 0.f;
     return rest * -relVel;
 }
 
@@ -312,7 +311,7 @@ BSIM_HD void ballOnHit(BallState& b, CarState& c, int tick)
     c.extraImpulseTick = tick;
     const V3 fwd = col0(c.rot);
     const V3 relPos = b.pos * BT_TO_UU - c.pos * BT_TO_UU;
-    const V3 relVel = b.vel * BT_TO_UU - c.vel * BT_TO_UU;
+    const V3 relVel = b.vel * BT_TO_UU - c.vel0 * BT_TO_UU;
     float rl = ((relVel.x * relVel.x + relVel.y * relVel.y) + relVel.z * relVel.z) + 0.f;
     rl = rl > 0.f ? sqrtf(rl) : 0.f;
     const float relSpeed = fminf(rl, 4600.f);
@@ -333,9 +332,9 @@ BSIM_HD void ballOnHit(BallState& b, CarState& c, int tick)
 }
 
 
-// RocketSim Arena::_BtCallback_OnCarCarCollision (both directions). locA = contact point in the body frame of car a.
+// RocketSim Arena::_BtCallback_OnCarCarCollision (both directions).
 // RocketSim defaults: DemoMode NORMAL (demo only when supersonic), no team demos, bumpForceScale 1, cooldown 0.25 s.
-BSIM_HD void carCarCallback(CarState* cars, int a, int b, V3 locA, V3 locB)
+BSIM_HD void carCarCallback(CarState* cars, int a, int b)
 {
     auto vdot = [](V3 p, V3 q) { return ((p.x * q.x + p.y * q.y) + p.z * q.z) + 0.f; };
     auto vnorm = [&](V3 v) { const float l2 = vdot(v, v); const float l = l2 > 0.f ? sqrtf(l2) : 0.f;
@@ -346,14 +345,16 @@ BSIM_HD void carCarCallback(CarState* cars, int a, int b, V3 locA, V3 locB)
         CarState& s2 = cars[c2];
         if (s1.isDemoed || s2.isDemoed) return;
         if (s1.bumpOther == c2 && s1.bumpCooldown > 0.f) continue;
-        const V3 p1 = s1.pos * BT_TO_UU, p2 = s2.pos * BT_TO_UU, v1 = s1.vel * BT_TO_UU, v2 = s2.vel * BT_TO_UU;
+        const V3 p1 = s1.pos * BT_TO_UU, p2 = s2.pos * BT_TO_UU, v1 = s1.vel0 * BT_TO_UU, v2 = s2.vel0 * BT_TO_UU;
         const V3 dp = p2 - p1;
         if (!(vdot(v1, dp) > 0.f)) continue;
         const V3 velDir = vnorm(v1), dirTo = vnorm(dp);
         const float towards = vdot(v1, dirTo), away = vdot(v2, velDir);
         if (!(towards > away)) continue;
-        const V3 lp = i ? locB : locA;
-        if (!(lp.x * BT_TO_UU > 64.5f)) continue;   // BUMP_MIN_FORWARD_DIST
+        // Measured in the game (about 160 contacts, docs/accuracy.md): the victim has to be ahead of the attacker, further when it is
+        // above or below, and the attacker has to move forwards. Where the bodies touch does not matter.
+        const float up = vdot(col2(s1.rot), dp);
+        if (!(vdot(col0(s1.rot), v1) > 0.f) || !(vdot(col0(s1.rot), dp) - (up > 0.f ? 0.2f * up : -up) > 40.f)) continue;
         bool isDemo = s1.isSupersonic != 0;
         if (isDemo) isDemo = s1.team != s2.team;
         if (isDemo) {
@@ -372,7 +373,7 @@ BSIM_HD void carCarCallback(CarState* cars, int a, int b, V3 locA, V3 locB)
             s2.velCache = s2.velCache + imp * UU_TO_BT;
         }
         s1.bumpOther = c2;
-        s1.bumpCooldown = 0.25f;
+        s1.bumpCooldown = 0.25f + 0.5f / 120.f;   // blocked for 30 ticks after this one
     }
 }
 
@@ -407,10 +408,20 @@ BSIM_HD void bpInitProxies(BallState& b, CarState* cars, int nCars)
     }
 }
 
+// Contact points the game keeps for the next tick. Each set carries the tick that wrote it and only counts in the tick after,
+// so nothing has to be cleared while a car touches nothing.
+constexpr int MAX_CAR_PAIRS = 15;
+struct ContactMemory {
+    int arenaTick[6]; KeptSet arena[6];
+    int pairTick[MAX_CAR_PAIRS], pairN[MAX_CAR_PAIRS]; KeptPoint pair[MAX_CAR_PAIRS][MANIFOLD_POINTS];
+};
+
 // Contacts between car bodies and the arena, searched on the spot. The GPU kernels search them in a stage of their own and
 // pass an object with the same functions that reads the results (StoredHits).
 template <int NC>
 struct LocalHits {
+    ContactMemory& mem;
+    int tick;
     CarHit hit[NC][CAR_MAX_ROWS];
     int n[NC];
     BSIM_HD void find(const ArenaView& A, CarState* cars, const bool* skip, int nCars, const CarConst& K)
@@ -419,13 +430,23 @@ struct LocalHits {
             n[c] = 0;
             if (skip[c] || !carNearArena(A, cars[c].pos, cars[c].rot, K)) continue;
             bool touches; V3 normal;
-            n[c] = carArenaHits(A, cars[c].pos, cars[c].rot, K, hit[c], touches, normal, (LocalTris*)nullptr);
+            if (mem.arenaTick[c] != tick - 1) mem.arena[c].n = 0;
+            mem.arenaTick[c] = tick;
+            n[c] = carArenaHits(A, cars[c].pos, cars[c].rot, K, hit[c], touches, normal, (LocalTris*)nullptr, &mem.arena[c]);
             if (touches) { cars[c].worldContact = 1; cars[c].worldContactNormal = normal; }
         }
     }
     BSIM_HD int count(int c) const { return n[c]; }
     BSIM_HD int obj(int c, int j) const { return hit[c][j].obj; }
     BSIM_HD CarHit get(int c, int j) const { return hit[c][j]; }
+    // points between two cars: number of kept ones, one of them, and the ones to keep
+    BSIM_HD int pairCount(int pair) const { return mem.pairTick[pair] == tick - 1 ? mem.pairN[pair] : 0; }
+    BSIM_HD KeptPoint pairPoint(int pair, int j) const { return mem.pair[pair][j]; }
+    BSIM_HD void keepPair(int pair, const CPoint* p, int count)
+    {
+        mem.pairTick[pair] = tick; mem.pairN[pair] = count;
+        for (int j = 0; j < count; j++) mem.pair[pair][j] = {p[j].locA, p[j].locB, p[j].n, 0};
+    }
 };
 
 // Full multi-body Bullet contact step (noinline so the hot tick loop never reserves PSolver/CManifold/CCm stack!).
@@ -602,6 +623,27 @@ BSIM_HD_NOINLINE void physicsStepFullT(const ArenaView& A, BallState& ball, CarS
         const int npt = boxBoxContacts(kb.rot, ob, K.halfExt, ka.rot, oa, K.halfExt, 3.4e38f, nOnB, pOnB, dep);
         const float thr = K.contactThr;
         const M3 rbT = transpose(kb.rot), raT = transpose(ka.rot);
+        auto refresh = [&]() {
+            for (int q = mm.n - 1; q >= 0; q--) {
+                CPoint& r = mm.p[q];
+                r.pA = mul(kb.rot, r.locA) + kb.pos;
+                r.pB = mul(ka.rot, r.locB) + ka.pos;
+                r.dist = dot(r.pA - r.pB, r.n);
+            }
+            for (int q = mm.n - 1; q >= 0; q--) {
+                const CPoint& r = mm.p[q];
+                bool rem = r.dist > thr;
+                if (!rem) { const V3 proj = r.pA - r.n * r.dist, diff = r.pB - proj; rem = dot(diff, diff) > thr * thr; }
+                if (rem) { mm.p[q] = mm.p[mm.n - 1]; mm.n--; }
+            }
+        };
+        {
+            for (int e = hits.pairCount(pairIdx(ca, cbI)); mm.n < e; mm.n++) {
+                const KeptPoint q = hits.pairPoint(pairIdx(ca, cbI), mm.n);
+                CPoint& p = mm.p[mm.n]; p.locA = q.locA; p.locB = q.locB; p.n = q.n;
+            }
+            refresh();
+        }
         for (int q = 0; q < npt; q++) {
             if (dep[q] > thr) continue;
             CPoint pt;
@@ -611,27 +653,20 @@ BSIM_HD_NOINLINE void physicsStepFullT(const ArenaView& A, BallState& ball, CarS
             pt.pA = pA; pt.pB = pOnB[q]; pt.n = nOnB[q]; pt.dist = dep[q];
             CManifold tmp;
             int idx = mm.n;
-            if (idx == MANIFOLD_POINTS) {
+            float best = thr * thr; int same = -1;
+            for (int z = 0; z < mm.n; z++) { const float l = len2(mm.p[z].locA - pt.locA); if (l < best) { best = l; same = z; } }
+            if (same >= 0) idx = same;
+            else if (idx == MANIFOLD_POINTS) {
                 tmp.n = mm.n;
                 for (int z = 0; z < MANIFOLD_POINTS; z++) tmp.p[z] = mm.p[z];
                 idx = sortCachedPointsC(tmp, pt);
                 if (idx < 0) idx = 0;
             } else mm.n++;
             mm.p[idx] = pt;
-            carCarCallback(cars, cbI, ca, pt.locA, pt.locB);
+            carCarCallback(cars, cbI, ca);
         }
-        for (int q = mm.n - 1; q >= 0; q--) {
-            CPoint& r = mm.p[q];
-            r.pA = mul(kb.rot, r.locA) + kb.pos;
-            r.pB = mul(ka.rot, r.locB) + ka.pos;
-            r.dist = dot(r.pA - r.pB, r.n);
-        }
-        for (int q = mm.n - 1; q >= 0; q--) {
-            const CPoint& r = mm.p[q];
-            bool rem = r.dist > thr;
-            if (!rem) { const V3 proj = r.pA - r.n * r.dist, diff = r.pB - proj; rem = dot(diff, diff) > thr * thr; }
-            if (rem) { mm.p[q] = mm.p[mm.n - 1]; mm.n--; }
-        }
+        refresh();
+        if (mm.n) hits.keepPair(pairIdx(ca, cbI), mm.p, mm.n);
     }
     BSIM_PMARK(6);
     {
@@ -721,7 +756,7 @@ BSIM_HD_NOINLINE void physicsStepFullT(const ArenaView& A, BallState& ball, CarS
 // Fast-path wrapper: checks in registers whether ANY car can touch the arena, ball, or another car.
 // In ~80% of ticks (cars driving on wheels / flying, ball free or bouncing alone), skips PSolver/CManifold/CCm completely!
 template <int NC>
-BSIM_HD void physicsStepT(const ArenaView& A, BallState& ball, CarState* cars, int nCars, const CarConst& K, int tick)
+BSIM_HD void physicsStepT(const ArenaView& A, BallState& ball, CarState* cars, int nCars, const CarConst& K, int tick, ContactMemory& mem)
 {
     bool needFull = false;
     const float cbR = K.boundingR + BALL_R_BT + 0.12f;
@@ -749,7 +784,7 @@ BSIM_HD void physicsStepT(const ArenaView& A, BallState& ball, CarState* cars, i
         if (needFull) break;
     }
     if (needFull) {
-        LocalHits<NC> hits;
+        LocalHits<NC> hits{mem, tick, {}, {}};
         physicsStepFullT<NC>(A, ball, cars, nCars, K, tick, hits);
         return;
     }
@@ -761,12 +796,5 @@ BSIM_HD void physicsStepT(const ArenaView& A, BallState& ball, CarState* cars, i
     }
 }
 
-// Generic entry point (dispatches to specialized template for 2, 4, or 6 cars)
-BSIM_HD void physicsStep(const ArenaView& A, BallState& ball, CarState* cars, int nCars, const CarConst& K, int tick)
-{
-    if (nCars <= 2) physicsStepT<2>(A, ball, cars, nCars, K, tick);
-    else if (nCars <= 4) physicsStepT<4>(A, ball, cars, nCars, K, tick);
-    else physicsStepT<6>(A, ball, cars, nCars, K, tick);
-}
 
 } // namespace bsim

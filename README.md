@@ -15,7 +15,8 @@ One consumer GPU is enough for real multi-agent experiments.
 - **Fast:** 20 million arena ticks per second in 1v1 on an RTX 4060, about 167,000 times real time.
   On an RTX 5060 Ti it runs 1.9x to 3.4x as fast as RocketGPU.
 - **Trains quickly:** about one million agent steps per second end to end on the RTX 4060, updates included.
-- **Accurate:** the physics follow the real game where it is documented, including 4-wheel flip resets and all six hitboxes.
+- **Accurate:** [measured against recordings of the real game](docs/accuracy.md), typically less than 1 uu off after a second.
+  Includes 4-wheel flip resets and all six hitboxes.
 - **Reproducible:** the same start and the same controls give bit-identical matches in every run on the same GPU and build.
 - **Scales out:** one GPU, several GPUs or a cluster with the same script. Two RTX 5090 train at up to 8 million steps per second.
 - **Hackable:** observations, actions, rewards and start situations are plain PyTorch on batched tensors. Swap any of them.
@@ -241,32 +242,26 @@ last speedup of the physics):
 
 ## Accuracy
 
-Bathysphere started as a CUDA port of [RocketSim](https://github.com/ZealanL/RocketSim) v2.2.1. Since then it has adopted
-real-game mechanics and constants documented in RocketGPU:
+Bathysphere is measured against recordings of the real game: 306 scenes at 120 Hz. The simulator gets the first tick and the
+controls, the rest is its own prediction. Distance to the game after 1 second, median over the scenes, in Unreal units (a car
+is about 118 uu long):
 
-- wheel contacts with the ball and other cars, so flip resets work
-- wheel physics on the current tick, without RocketSim's one-tick delay
-- real suspension travel, ball mass and radius, bump and extra-impulse curves, boost values, pad positions and jump torque
-- all six hitboxes with their own wheels, inertia and steering curves
-
-Difference to RocketGPU after 120 ticks (1 second), in Unreal units. A car is about 118 uu long:
-
-| Scenario | Ball | Car |
+| Scenes | Bathysphere | RocketSim 2.2.1 |
 |---|---:|---:|
-| Ball bounces in a corner | 0.215 | 0.031 |
-| Drive and boost | 0.000 | 0.162 |
-| Powerslide | 0.000 | 0.783 |
-| Front flip | 0.000 | 1.355 |
-| Car hits ball | 1.755 | 0.339 |
-| Flip reset on the ball (40 ticks) | 0.022 | 4.840 |
-| Car bumps car | 0.000 | 7.476 |
-| Demolition | 0.000 | 1.469 |
+| Driving, jumps, flips, landing | 0.08 | 3.33 |
+| Car and ball | 0.29 | 1.13 |
+| Ball alone | 0.65 | 0.65 |
+| Car on its roof | 1.00 | 21.01 |
+| Cars hitting cars | 0.32 | 22.28 |
+| Random controls | 0.30 | 15.55 |
 
-Ground contact and flip resets happened on the same tick in every scenario. The reference here is another simulator, not
-a recording of the game itself.
+Contacts multiply small differences, so single scenes drift further apart, most of all when cars collide. The physics rules
+were found with the same recordings. [Accuracy](docs/accuracy.md) has the spread, what was learned about the game and the known
+differences. `tests/test_accuracy.py` replays the recordings on your GPU.
 
-`tools/parity` compares the physics core tick by tick with RocketSim. Because of the changes above, differences to
-RocketSim are expected there. The RocketGPU comparison is not part of the repository yet.
+Bathysphere started as a CUDA port of [RocketSim](https://github.com/ZealanL/RocketSim) and took over mechanics and constants
+documented in RocketGPU, such as wheel contacts with the ball, which make flip resets work. All six hitboxes have their own
+wheels, inertia and steering curves.
 
 **Not included:** Hoops, Dropshot, Snow Day, Heatseeker, match clock and overtime.
 
